@@ -24,6 +24,7 @@ import (
 	"github.com/a0love/yabot/internal/platform/telegram"
 	"github.com/a0love/yabot/internal/tenant/chats"
 	"github.com/a0love/yabot/internal/tenant/erasure"
+	"github.com/a0love/yabot/internal/tenant/peerlist"
 	"github.com/a0love/yabot/internal/verifier"
 )
 
@@ -70,6 +71,7 @@ type profileRuntime struct {
 	outcome verifier.Outcome
 	db      *store.Store
 	gate    *erasure.Gate
+	listed  listedAs
 	reports []string
 	log     strings.Builder
 }
@@ -85,6 +87,7 @@ func newProfileRuntime(t *testing.T, service Classifier, onAdProfile string) *pr
 			return p.outcome, nil
 		}})
 		d.Classifier, d.Erasure, d.Chats = service, p.gate, p.view
+		p.listed.configure(d)
 		d.ServiceResult = func(kind string, ok bool) { p.reports = append(p.reports, fmt.Sprint(kind, " ", ok)) }
 		d.Log = slog.New(slog.NewTextHandler(&p.log, nil))
 		sh.TicketsPerShard = 8
@@ -354,6 +357,31 @@ func TestProfileIsNotCheckedAfterTheBotLeft(t *testing.T) {
 	p.approve()
 	if len(service.calls) != 0 {
 		t.Errorf("calls = %q, want none", service.calls)
+	}
+}
+
+func TestProfileOfAWhitelistedApplicantIsNotSentToTheClassifier(t *testing.T) {
+	for name, wantCalls := range map[string]int{"listed before the check": 0, "listed before the review": 1} {
+		t.Run(name, func(t *testing.T) {
+			service := &profileClassifier{check: classifier.Result{Ad: classifier.Unsure, Part: classifier.Name, Model: "test"}}
+			p := newProfileRuntime(t, service, "decline")
+			if wantCalls == 0 {
+				p.verify = func() { p.listed.set(peerlist.Allowlist) }
+				p.submit()
+			} else {
+				service.beforeReview = func() { p.listed.set(peerlist.Allowlist) }
+				p.submit()
+				p.answerProfile(profileReply)
+			}
+			commitFlowWrite(t, p.db, p.write())
+			if rows := readGuardSessions(t, p.db); len(rows) != 1 || rows[0].Decision != DecisionApprove || rows[0].Reason != ReasonAllowlisted {
+				t.Errorf("sessions = %+v, want an approval by the whitelist", rows)
+			}
+			p.approve()
+			if len(service.calls) != wantCalls {
+				t.Errorf("calls = %q, want %d", service.calls, wantCalls)
+			}
+		})
 	}
 }
 

@@ -3,6 +3,7 @@ package guard
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"sync/atomic"
@@ -15,6 +16,7 @@ import (
 	"github.com/a0love/yabot/internal/platform/store"
 	"github.com/a0love/yabot/internal/platform/telegram"
 	"github.com/a0love/yabot/internal/tenant/chats"
+	"github.com/a0love/yabot/internal/tenant/peerlist"
 	"github.com/a0love/yabot/internal/verifier"
 )
 
@@ -958,47 +960,105 @@ func TestSubmitClosingOrSupersedingSettlesWhileCheckIsStillRunning(t *testing.T)
 	}
 }
 
-func TestSubmitBlacklistedDuringCheckIsDeclinedDespiteAPass(t *testing.T) {
+func TestSubmitListedDuringCheckIsDecidedDespiteItsOutcome(t *testing.T) {
 	for _, tc := range []struct {
 		name         string
+		list         peerlist.Kind
+		outcome      verifier.Outcome
 		isEventFirst bool
-	}{{"event before the pass", true}, {"pass before the event", false}} {
+		decision     Decision
+		answer       string
+	}{
+		{"blacklisted, event before the pass", peerlist.Blacklist, verifier.Pass, true, DecisionDecline, `{"result":"declined"}`},
+		{"blacklisted, pass before the event", peerlist.Blacklist, verifier.Pass, false, DecisionDecline, `{"result":"declined"}`},
+		{"whitelisted, event before the failure", peerlist.Allowlist, verifier.Fail, true, DecisionApprove, `{"result":"approved"}`},
+		{"whitelisted, failure before the event", peerlist.Allowlist, verifier.Fail, false, DecisionApprove, `{"result":"approved"}`},
+	} {
 		t.Run(tc.name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				entered, release := make(chan struct{}), make(chan struct{})
-				r := newSubmitRuntime(t, func(context.Context, verifier.CheckInput) (verifier.Outcome, error) {
-					close(entered)
-					<-release
-					return verifier.Pass, nil
+				var listed listedAs
+				r := newRuntime(t, func(d *Deps, sh *dispatch.Deps) {
+					d.Verifiers = guardVerifierRegistry(t, apiVerifier{check: func(context.Context, verifier.CheckInput) (verifier.Outcome, error) {
+						close(entered)
+						<-release
+						return tc.outcome, nil
+					}})
+					listed.configure(d)
+					sh.TicketsPerShard = 8
 				})
 				prepareSubmit(t, r, submitQuery, 1, true)
 				first := requestSubmit(r, t.Context(), submitQuery, submitFirst)
 				takeRuntime(t, entered)
+				listed.set(tc.list)
 				if tc.isEventFirst {
-					r.g.DeclineBlacklisted(apiChat, apiUser)
+					r.g.DecideListed(apiChat, apiUser)
 				} else {
-					// The check finishes before the shard gets to the event.
-					r.onShard(keyOf(apiChat, apiUser), func(*dispatch.Shard) {
-						r.g.deps.Blacklisted = func(chatID, userID int64) bool { return chatID == apiChat && userID == apiUser }
-					})
-					close(release)
+					close(release) // The check finishes before the shard gets to the event.
 				}
 				r.write().done(nil)
 				answer := r.send()
-				// The page learns the result without waiting for Telegram to take the answer.
-				assertGuardJSON(t, takeRuntime(t, first), http.StatusOK, `{"result":"declined"}`)
+				assertFlowRequest(t, answer, answerMethod, sender.Decision, apiChat, time.Time{},
+					map[string][]string{"chat_join_request_query_id": {submitQuery}, "result": {string(tc.decision)}})
+				if tc.decision == DecisionDecline {
+					// The page learns the result without waiting for Telegram to take the answer.
+					assertGuardJSON(t, takeRuntime(t, first), http.StatusOK, tc.answer)
+				}
 				if tc.isEventFirst {
 					close(release)
 				} else {
-					r.g.DeclineBlacklisted(apiChat, apiUser)
+					r.g.DecideListed(apiChat, apiUser)
 				}
 				synctest.Wait()
 				answer.Done(flowResult(telegram.OK, telegram.ReasonNone))
 				r.write().done(nil)
+				if tc.decision == DecisionApprove {
+					assertGuardJSON(t, takeRuntime(t, first), http.StatusOK, tc.answer)
+				}
 				synctest.Wait()
 				assertNoRuntimeEffects(t, r)
 				assertSubmitTicketsReturned(t, r, 8)
 			})
+		})
+	}
+}
+
+func TestTheListAnApplicantIsOnWhenItIsReadDecides(t *testing.T) {
+	for _, tc := range []struct {
+		first, last peerlist.Kind
+		decision    Decision
+	}{
+		{peerlist.Allowlist, peerlist.Blacklist, DecisionDecline},
+		{peerlist.Blacklist, peerlist.Allowlist, DecisionApprove},
+		{peerlist.Allowlist, "", ""},
+		{peerlist.Blacklist, "", ""},
+	} {
+		t.Run(fmt.Sprintf("%s then %q", tc.first, tc.last), func(t *testing.T) {
+			var listed listedAs
+			r := newRuntime(t, func(d *Deps, _ *dispatch.Deps) {
+				d.Verifiers = guardVerifierRegistry(t, apiVerifier{})
+				listed.configure(d)
+			})
+			prepareSubmit(t, r, submitQuery, 1, true)
+			k := keyOf(apiChat, apiUser)
+			r.onShard(k, func(*dispatch.Shard) { // Both changes happen before the shard gets to the first.
+				for _, kind := range []peerlist.Kind{tc.first, tc.last} {
+					listed.set(kind)
+					r.g.DecideListed(apiChat, apiUser)
+				}
+			})
+			if tc.decision == "" {
+				r.flush(k)
+				assertNoRuntimeEffects(t, r)
+				return
+			}
+			r.write().done(nil)
+			answer := r.send()
+			assertFlowRequest(t, answer, answerMethod, sender.Decision, apiChat, time.Time{},
+				map[string][]string{"chat_join_request_query_id": {submitQuery}, "result": {string(tc.decision)}})
+			r.flush(k)
+			assertNoRuntimeEffects(t, r)
+			answer.Done(runtimeShutdownResult())
 		})
 	}
 }

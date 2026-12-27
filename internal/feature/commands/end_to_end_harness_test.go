@@ -171,11 +171,11 @@ func startE2E(t *testing.T, dir string, seed ...int64) *e2e {
 	g, err := guard.New(guard.Deps{API: miniApp, Dispatcher: d, Router: router, Store: db, Sender: outbound,
 		Scheduler: tasks, Chats: view, Reporter: view, Notifier: notifier, UserLanguage: func(int64) string { return "" },
 		Settings: h.registry, Verifiers: verifiers, Catalog: catalog, Janitor: jobs, Skew: skew, Now: time.Now, Log: logger,
-		Metrics: h.metrics, Blacklisted: h.lists.Blacklisted, PublicBaseURL: e2eBaseURL, BotUsername: e2eBotName, HMACKey: make([]byte, 32),
+		Metrics: h.metrics, Standing: h.lists.Standing, PublicBaseURL: e2eBaseURL, BotUsername: e2eBotName, HMACKey: make([]byte, 32),
 		PresentBudget: 8 * time.Second, BacklogCutoff: 9 * time.Second, MaxActivePerChat: 20, MaxActiveTotal: 20,
 		StatsLocation: time.UTC, RaidWeight: .25, ServiceResult: alerts.ServiceResult, Erasure: gate})
 	checkFlow(t, err)
-	bans, err := moderation.New(moderation.Deps{Authz: access, Lists: h.lists, DeclinePending: g.DeclineBlacklisted, Chats: view, Sender: outbound})
+	bans, err := moderation.New(moderation.Deps{Authz: access, Lists: h.lists, DecidePending: g.DecideListed, Chats: view, Sender: outbound})
 	checkFlow(t, err)
 	_, err = commands.New(commands.Deps{Router: router, Dispatcher: d, Sender: outbound, Chats: view, Authz: access,
 		Lists: h.lists, Moderation: bans, Settings: h.registry, Catalog: catalog, BotID: e2eBotID,
@@ -334,7 +334,7 @@ func (h *e2e) commandTotal() uint64 {
 
 func (h *e2e) assertBlacklist(chat, peer int64, want bool) {
 	h.t.Helper()
-	if got := h.lists.Blacklisted(chat, peer); got != want {
+	if got := h.lists.Standing(chat, peer) == peerlist.Blacklist; got != want {
 		h.t.Errorf("in-memory blacklist has %d in %d = %t, want %t", peer, chat, got, want)
 	}
 	entries, _, _, err := h.lists.Page(h.t.Context(), peerlist.Blacklist, chat, 0)

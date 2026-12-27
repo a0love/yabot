@@ -242,7 +242,7 @@ func (a assembly) build(ctx context.Context, db *store.Store) ([]app.Component, 
 		API: miniApp, Dispatcher: d, Router: router, Store: db, Sender: outbound, Scheduler: tasks,
 		Chats: view, Reporter: view, Notifier: notifier, UserLanguage: preferences.Language,
 		Settings: registry, Verifiers: verifiers, Catalog: catalog, Janitor: jobs, Skew: a.skew, Now: time.Now,
-		Log: log, Metrics: set, Blacklisted: lists.Blacklisted, PublicBaseURL: h.PublicBaseURL, BotUsername: a.me.Username, HMACKey: hmacKey,
+		Log: log, Metrics: set, Standing: lists.Standing, PublicBaseURL: h.PublicBaseURL, BotUsername: a.me.Username, HMACKey: hmacKey,
 		PresentBudget: config.GuardPresentBudget, BacklogCutoff: config.GuardBacklogCutoff,
 		MaxActivePerChat: config.GuardMaxActivePerChat, MaxActiveTotal: config.GuardMaxActiveTotal, RaidWeight: config.SenderRaidWeight,
 		StatsLocation: statsLocation, ServiceResult: maintainers.ServiceResult, Classifier: classify, Erasure: gate,
@@ -252,7 +252,7 @@ func (a assembly) build(ctx context.Context, db *store.Store) ([]app.Component, 
 	}
 	lateGuard.ChatPurger = joins
 	bans, err := moderation.New(moderation.Deps{
-		Authz: authorizer, Lists: lists, DeclinePending: joins.DeclineBlacklisted, Chats: view, Sender: outbound,
+		Authz: authorizer, Lists: lists, DecidePending: joins.DecideListed, Chats: view, Sender: outbound,
 	})
 	if err != nil {
 		return nil, err

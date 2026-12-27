@@ -78,7 +78,7 @@ func TestButtonPermissionAcrossAccessModes(t *testing.T) {
 						outcome = "ok"
 					}
 					synctest.Wait()
-					if got := lists.Blacklisted(flowChat, flowTarget); got == allowed {
+					if got := lists.Standing(flowChat, flowTarget) == peerlist.Blacklist; got == allowed {
 						t.Errorf("%s: listed after click = %t, want %t", actor.name, got, !allowed)
 					}
 					assertNoFlowValue(t, calls)

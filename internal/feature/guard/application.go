@@ -7,6 +7,7 @@ import (
 	"github.com/a0love/yabot/internal/platform/dispatch"
 	"github.com/a0love/yabot/internal/platform/sender"
 	"github.com/a0love/yabot/internal/tenant/chats"
+	"github.com/a0love/yabot/internal/tenant/peerlist"
 )
 
 type application struct {
@@ -29,10 +30,10 @@ type applicationQueries struct {
 	chatState func() chats.ChatState
 	age       func() time.Duration
 	// recordRaid applies the chat weight for 10 seconds when it detects a raid.
-	recordRaid    func(int) bool
-	raidActive    func(int) bool
-	settings      func() Settings
-	isBlacklisted func() bool
+	recordRaid func(int) bool
+	raidActive func(int) bool
+	settings   func() Settings
+	standing   func() peerlist.Kind
 	// reserveChat atomically takes one verification slot for the chat, which the caller releases if no session is created.
 	reserveChat   func() bool
 	reserveGlobal func() bool
@@ -130,13 +131,16 @@ func decideApplication(in application, q applicationQueries) applicationResult {
 	} else {
 		raiding = q.recordRaid(settings.RaidRate)
 	}
+	standing := q.standing()
 	var decision Decision
 	var reason Reason
 	switch {
 	case chat == chats.Degraded:
 		decision, reason = DecisionQueue, ReasonDegraded
-	case q.isBlacklisted():
+	case standing == peerlist.Blacklist:
 		decision, reason = DecisionDecline, ReasonBlacklisted
+	case standing == peerlist.Allowlist:
+		decision, reason = DecisionApprove, ReasonAllowlisted
 	case !settings.Enabled:
 		decision, reason = DecisionQueue, ReasonDisabled
 	case settings.RetryCooldown > 0 && !in.declinedAt.IsZero() &&

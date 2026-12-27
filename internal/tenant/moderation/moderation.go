@@ -1,4 +1,5 @@
-// Package moderation bans users for the group commands and the Mini App alike.
+// Package moderation bans users and puts them on a chat's blacklist or whitelist, for the group commands and the Mini App
+// alike.
 package moderation
 
 import (
@@ -37,17 +38,18 @@ type Deps struct {
 	Lists interface {
 		Add(ctx context.Context, kind peerlist.Kind, chatID, peerID int64, valid func() bool) error
 	}
-	// DeclinePending declines the user's undecided application in the chat, if any. It must return promptly.
-	DeclinePending func(chatID, userID int64)
-	Chats          interface{ ReportMigrated(oldID, newID int64) }
-	Sender         interface{ Enqueue(sender.Request) error }
-	Now            func() time.Time // Defaults to time.Now.
+	// DecidePending decides the user's undecided application in the chat, if any, by the list they are on. It must
+	// return promptly.
+	DecidePending func(chatID, userID int64)
+	Chats         interface{ ReportMigrated(oldID, newID int64) }
+	Sender        interface{ Enqueue(sender.Request) error }
+	Now           func() time.Time // Defaults to time.Now.
 }
 
 type Moderation struct{ deps Deps }
 
 func New(d Deps) (*Moderation, error) {
-	if d.Authz == nil || d.Lists == nil || d.DeclinePending == nil || d.Chats == nil || d.Sender == nil {
+	if d.Authz == nil || d.Lists == nil || d.DecidePending == nil || d.Chats == nil || d.Sender == nil {
 		return nil, errors.New("moderation: missing required dependency")
 	}
 	if d.Now == nil {
@@ -56,17 +58,18 @@ func New(d Deps) (*Moderation, error) {
 	return &Moderation{deps: d}, nil
 }
 
-// Block blacklists the user in the chat and declines their undecided application. valid is checked as in peerlist's Add.
-func (m *Moderation) Block(ctx context.Context, chatID, userID int64, valid func() bool) error {
-	if err := m.deps.Lists.Add(ctx, peerlist.Blacklist, chatID, userID, valid); err != nil {
+// List puts the user on the chat's Blacklist or Allowlist and has their undecided application declined or approved.
+// valid is checked as in peerlist's Add.
+func (m *Moderation) List(ctx context.Context, kind peerlist.Kind, chatID, userID int64, valid func() bool) error {
+	if err := m.deps.Lists.Add(ctx, kind, chatID, userID, valid); err != nil {
 		return err
 	}
-	// Later applications already see the committed blacklist.
-	m.deps.DeclinePending(chatID, userID)
+	// Later applications already see the committed entry.
+	m.deps.DecidePending(chatID, userID)
 	return nil
 }
 
-// Ban blocks the user and removes them from the chat. The caller authorizes the request and validates userID.
+// Ban blacklists the user and removes them from the chat. The caller authorizes the request and validates userID.
 // An error means the user was not blacklisted by this call.
 func (m *Moderation) Ban(ctx context.Context, chatID int64, chatType models.ChatType, userID int64, valid func() bool) (Outcome, error) {
 	if err := ctx.Err(); err != nil {
@@ -79,7 +82,7 @@ func (m *Moderation) Ban(ctx context.Context, chatID int64, chatType models.Chat
 	if member.Admin {
 		return TargetAdmin, nil
 	}
-	if err := m.Block(ctx, chatID, userID, valid); err != nil {
+	if err := m.List(ctx, peerlist.Blacklist, chatID, userID, valid); err != nil {
 		return "", err
 	}
 	if !member.Present {

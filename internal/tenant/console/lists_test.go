@@ -191,11 +191,11 @@ func TestChatListsAreIndependentAndIdempotent(t *testing.T) {
 	assertResponse(t, f.get(t, blacklist, authorization, "en"), http.StatusOK,
 		fmt.Sprintf(`{"entries":[{"id":%d,"added_at":123}],"next":null,"total":1}`, maxPeer))
 	assertResponse(t, f.write(t, http.MethodDelete, blacklist+peer, "", "", authorization), http.StatusOK, ok)
-	if lists.Blacklisted(fixtureChatID, maxPeer) {
+	if lists.Standing(fixtureChatID, maxPeer) != "" {
 		t.Error("deleted blacklist entry is still present")
 	}
-	if want := [][2]int64{{fixtureChatID, maxPeer}, {fixtureChatID, maxPeer}}; !slices.Equal(f.declined, want) {
-		t.Errorf("declined applications = %v, want one request per blacklist addition", f.declined)
+	if want := [][2]int64{{fixtureChatID, maxPeer}, {fixtureChatID, maxPeer}}; !slices.Equal(f.decided, want) {
+		t.Errorf("decided applications = %v, want one request per blacklist addition", f.decided)
 	}
 	if calls := f.telegramCalls.Load(); calls != 6 {
 		t.Errorf("Telegram calls = %d, want one live ownership check per write and none for reads", calls)
@@ -213,6 +213,9 @@ func TestAddingToOneListTakesThePersonOffTheOther(t *testing.T) {
 		}
 	}
 	assertResponse(t, f.get(t, detailPath+"/allowlist", authorization, "en"), http.StatusOK, `{"entries":[],"next":null,"total":0}`)
+	if len(f.decided) != 3 {
+		t.Errorf("decided applications = %v, want one request for every addition", f.decided)
+	}
 }
 
 func TestChatListPaginationAndCapacity(t *testing.T) {

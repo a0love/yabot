@@ -10,6 +10,7 @@ import (
 	"github.com/a0love/yabot/internal/platform/dispatch"
 	"github.com/a0love/yabot/internal/platform/sender"
 	"github.com/a0love/yabot/internal/platform/telegram"
+	"github.com/a0love/yabot/internal/tenant/peerlist"
 )
 
 // takeCooldownNotice checks the notice's delivery terms; the caller settles the request.
@@ -177,15 +178,28 @@ func TestCooldownNoticeTerms(t *testing.T) {
 }
 
 func TestCooldownDeclineSkipsTheNotice(t *testing.T) {
-	for name, configure := range map[string]func(*application, *applicationTestFacts){
-		"already notified": func(in *application, _ *applicationTestFacts) { in.cooldownNotified = true },
-		"too late":         func(in *application, _ *applicationTestFacts) { in.now = in.recvAt.Add(4*time.Second + 1) },
-		"blacklisted":      func(_ *application, f *applicationTestFacts) { f.blacklisted = true },
+	for name, configure := range map[string]func(*application, *applicationTestFacts) Decision{
+		"already notified": func(in *application, _ *applicationTestFacts) Decision {
+			in.cooldownNotified = true
+			return DecisionDecline
+		},
+		"too late": func(in *application, _ *applicationTestFacts) Decision {
+			in.now = in.recvAt.Add(4*time.Second + 1)
+			return DecisionDecline
+		},
+		"blacklisted": func(_ *application, f *applicationTestFacts) Decision {
+			f.standing = peerlist.Blacklist
+			return DecisionDecline
+		},
+		"whitelisted": func(_ *application, f *applicationTestFacts) Decision {
+			f.standing = peerlist.Allowlist
+			return DecisionApprove
+		},
 	} {
 		t.Run(name, func(t *testing.T) {
 			in, facts := applicationFixture()
 			in.declinedAt = in.now.Add(-time.Minute)
-			configure(&in, &facts)
+			want := configure(&in, &facts)
 			got, _, _ := facts.decide(in)
 			var sends []sendEffect
 			for _, e := range got.effects {
@@ -193,8 +207,8 @@ func TestCooldownDeclineSkipsTheNotice(t *testing.T) {
 					sends = append(sends, *e.Send)
 				}
 			}
-			if len(sends) != 1 || sends[0].Method != answerMethod || sends[0].Decision != DecisionDecline {
-				t.Fatalf("sends = %+v, want only the decline", sends)
+			if len(sends) != 1 || sends[0].Method != answerMethod || sends[0].Decision != want {
+				t.Fatalf("sends = %+v, want only the %s", sends, want)
 			}
 		})
 	}

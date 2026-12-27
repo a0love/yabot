@@ -84,8 +84,8 @@ func handleP0(s Session, r sender.Result, now time.Time, p policy) (Session, []e
 	if d.kind == deliveryShutdown {
 		return s, []effect{observe("p0_result", d.reason, slog.LevelInfo)}
 	}
-	if p.Blacklisted {
-		return declineBlacklisted(s, now, p)
+	if p.isListed() {
+		return decideListed(s, now, p)
 	}
 	s.P0Ambiguous = s.P0Ambiguous || r.Ambiguous
 	// The applicant cannot be messaged: an unambiguous failure closes as missed for administrators,

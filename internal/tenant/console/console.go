@@ -66,7 +66,7 @@ type Deps struct {
 	}
 	Lists      peerLists
 	Moderation interface {
-		Block(ctx context.Context, chatID, userID int64, valid func() bool) error
+		List(ctx context.Context, kind peerlist.Kind, chatID, userID int64, valid func() bool) error
 		Ban(ctx context.Context, chatID int64, chatType models.ChatType, userID int64, valid func() bool) (moderation.Outcome, error)
 	}
 	Sender interface{ Enqueue(sender.Request) error }

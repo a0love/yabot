@@ -22,7 +22,8 @@ type Classifier interface {
 func (g *Guard) adReason(ctx context.Context, s Session, mark erasure.Mark) Reason {
 	isOn := func() bool {
 		state := g.chatState(s.Chat)
-		return state != chats.Removed && Decision(g.chatSettings(s.Chat, state).OnAdProfile) != DecisionApprove
+		return state != chats.Removed && Decision(g.chatSettings(s.Chat, state).OnAdProfile) != DecisionApprove &&
+			g.standing(s.Chat, s.User) != peerlist.Allowlist
 	}
 	if g.deps.Classifier == nil || !isOn() {
 		return ""

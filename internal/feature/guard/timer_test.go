@@ -17,6 +17,7 @@ import (
 	"github.com/a0love/yabot/internal/platform/store"
 	"github.com/a0love/yabot/internal/platform/telegram"
 	"github.com/a0love/yabot/internal/tenant/chats"
+	"github.com/a0love/yabot/internal/tenant/peerlist"
 )
 
 type timerLog struct {
@@ -273,7 +274,7 @@ func TestResentPrivateDecisionResultsLogTheApplication(t *testing.T) {
 	logs := new(timerLogs)
 	p := newPrivateRuntime(t, func(d *Deps) {
 		d.Log = slog.New(slog.NewJSONHandler(logs, nil))
-		d.Blacklisted = func(int64, int64) bool { return true }
+		d.Standing = onList(peerlist.Blacklist)
 	})
 	k := keyOf(apiChat, apiUser)
 	receipt := p.apply(apiUser, 7, time.Second, "")

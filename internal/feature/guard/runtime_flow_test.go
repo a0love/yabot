@@ -13,6 +13,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -23,6 +24,7 @@ import (
 	"github.com/a0love/yabot/internal/platform/store"
 	"github.com/a0love/yabot/internal/platform/telegram"
 	"github.com/a0love/yabot/internal/tenant/chats"
+	"github.com/a0love/yabot/internal/tenant/peerlist"
 	"github.com/a0love/yabot/internal/tenant/settings"
 	"github.com/a0love/yabot/internal/verifier"
 	"github.com/go-telegram/bot"
@@ -107,10 +109,46 @@ func TestRuntimeLogsClosureOnce(t *testing.T) {
 	}
 }
 
-func TestRuntimeBlacklistingDeclinesTheRunningApplication(t *testing.T) {
-	r := newRuntime(t, func(d *Deps, _ *dispatch.Deps) { d.Verifiers = guardVerifierRegistry(t, apiVerifier{}) })
+func onList(kind peerlist.Kind) func(chatID, userID int64) peerlist.Kind {
+	return func(int64, int64) peerlist.Kind { return kind }
+}
+
+// listedAs is the list of an applicant, empty for none. It changes while the guard reads it.
+type listedAs struct{ kind atomic.Value }
+
+func (l *listedAs) set(kind peerlist.Kind) { l.kind.Store(kind) }
+
+func (l *listedAs) configure(d *Deps) {
+	l.set("")
+	d.Standing = func(chatID, userID int64) peerlist.Kind {
+		if chatID != apiChat || userID != apiUser {
+			return ""
+		}
+		return l.kind.Load().(peerlist.Kind)
+	}
+}
+
+func TestRuntimeListingDecidesTheRunningApplication(t *testing.T) {
+	for _, tc := range []struct {
+		list     peerlist.Kind
+		fallback string
+		result   Result
+	}{
+		{peerlist.Blacklist, declineMethod, ResultDeclined},
+		{peerlist.Allowlist, approveMethod, ResultApproved},
+	} {
+		t.Run(string(tc.list), func(t *testing.T) { testListingDecidesTheRunningApplication(t, tc.list, tc.fallback, tc.result) })
+	}
+}
+
+func testListingDecidesTheRunningApplication(t *testing.T, list peerlist.Kind, fallbackMethod string, result Result) {
+	var listed listedAs
+	r := newRuntime(t, func(d *Deps, _ *dispatch.Deps) {
+		d.Verifiers = guardVerifierRegistry(t, apiVerifier{})
+		listed.configure(d)
+	})
 	k := keyOf(apiChat, apiUser)
-	r.g.DeclineBlacklisted(apiChat, apiUser)
+	r.g.DecideListed(apiChat, apiUser)
 	r.flush(k)
 	assertNoRuntimeEffects(t, r)
 	if got := r.metrics.GetOrCreateCounter("yabot_guard_ignored_event_total").Get(); got != 0 {
@@ -118,28 +156,30 @@ func TestRuntimeBlacklistingDeclinesTheRunningApplication(t *testing.T) {
 	}
 
 	receipt := r.accept(apiChat, apiUser, 1, apiQuery)
+	created := r.write()
 	// The event arrives while the new session is still being stored.
-	r.g.DeclineBlacklisted(apiChat, apiUser)
-	r.write().done(nil)
+	listed.set(list)
+	r.g.DecideListed(apiChat, apiUser)
+	created.done(nil)
 	assertApplicationsAck(t, receipt)
 	presentation := r.send()
 	r.write().done(nil)
 	answer := r.send()
 	presentation.Done(flowResult(telegram.OK, telegram.ReasonNone))
 	if answer.Method != answerMethod {
-		t.Fatalf("sent %s, want the decline", answer.Method)
+		t.Fatalf("sent %s, want the answer", answer.Method)
 	}
-	// The query may have expired before it was answered; the request itself can still be declined.
+	// The query may have expired before it was answered; the request itself can still be decided.
 	answer.Done(flowResult(telegram.Done, telegram.QueryExpired))
 	fallback := r.send()
-	if fallback.Method != declineMethod {
-		t.Fatalf("sent %s after the query expired, want the plain decline", fallback.Method)
+	if fallback.Method != fallbackMethod {
+		t.Fatalf("sent %s after the query expired, want %s", fallback.Method, fallbackMethod)
 	}
 	fallback.Done(flowResult(telegram.OK, telegram.ReasonNone))
 	r.write().done(nil)
 	r.flush(k)
-	if got := r.metrics.GetOrCreateCounter(metricLabel("yabot_guard_closed_total", "result", string(ResultDeclined))).Get(); got != 1 {
-		t.Errorf("declined closures = %d, want 1", got)
+	if got := r.metrics.GetOrCreateCounter(metricLabel("yabot_guard_closed_total", "result", string(result))).Get(); got != 1 {
+		t.Errorf("%s closures = %d, want 1", result, got)
 	}
 	if total, chats := r.g.quota.total, len(r.g.quota.chats); total != 0 || chats != 0 {
 		t.Errorf("quota after closing = %d sessions in %d chats, want everything returned", total, chats)

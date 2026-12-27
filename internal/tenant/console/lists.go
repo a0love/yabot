@@ -92,8 +92,8 @@ func (c *Console) editList(kind peerlist.Kind, op authz.Op) http.HandlerFunc {
 		}
 		valid := c.validity(ctx, chatID, identity.UserID, op, grant)
 		switch {
-		case r.Method == http.MethodPut && kind == peerlist.Blacklist:
-			err = c.deps.Moderation.Block(ctx, chatID, peerID, valid)
+		case r.Method == http.MethodPut && (kind == peerlist.Blacklist || kind == peerlist.Allowlist):
+			err = c.deps.Moderation.List(ctx, kind, chatID, peerID, valid)
 		case r.Method == http.MethodPut:
 			err = c.deps.Lists.Add(ctx, kind, chatID, peerID, valid)
 		default:

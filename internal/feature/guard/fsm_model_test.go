@@ -6,11 +6,13 @@ import (
 	"math/rand/v2"
 	"net/http"
 	"reflect"
+	"slices"
 	"testing"
 	"time"
 
 	"github.com/a0love/yabot/internal/platform/sender"
 	"github.com/a0love/yabot/internal/platform/telegram"
+	"github.com/a0love/yabot/internal/tenant/peerlist"
 	"github.com/a0love/yabot/internal/verifier"
 )
 
@@ -122,10 +124,11 @@ func modelInterpret(view Session, input modelInput) modelRecord {
 	switch {
 	case view.State == StateClosed:
 		rec.invalid()
-	case rec.input.policy.Blacklisted && (e.Kind == eventCheckResult && view.State == StateVerifying ||
+	case modelListDecision(rec.input.policy) != "" && (e.Kind == eventListed && view.State != StateDeciding ||
+		e.Kind == eventCheckResult && view.State == StateVerifying ||
 		e.Kind == eventExpire && view.State == StatePresented ||
 		e.Kind == eventP0Result && view.State == StatePresenting && e.SendResult.Dropped != sender.Shutdown):
-		rec.declineBlacklisted(view)
+		rec.decideListed(view)
 	case e.Kind == eventChatRemoved:
 		rec.close(ResultChatClosed)
 	case e.Kind == eventAbandon:
@@ -134,10 +137,7 @@ func modelInterpret(view Session, input modelInput) modelRecord {
 		rec.metric = modelMetric("yabot_guard_abandoned_total", "", slog.LevelError)
 	case e.Kind == eventRecover:
 		rec.recover(view)
-	case e.Kind == eventBlacklisted:
-		if view.State != StateDeciding {
-			rec.declineBlacklisted(view)
-		}
+	case e.Kind == eventListed: // Decided already, or on no list any more.
 	case view.State == StatePresenting && e.Kind == eventP0Result:
 		rec.ambiguous = e.SendResult.Dropped != sender.Shutdown && e.SendResult.Ambiguous
 		rec.botResult(view)
@@ -181,8 +181,8 @@ func (r *modelRecord) api(view Session) {
 	if view.State == StateClosed || view.State == StateDeciding {
 		return
 	}
-	if r.input.policy.Blacklisted {
-		r.declineBlacklisted(view)
+	if modelListDecision(r.input.policy) != "" {
+		r.decideListed(view)
 		return
 	}
 	if view.State == StatePresented && !r.input.at.Before(view.Deadline) {
@@ -260,9 +260,14 @@ func (r *modelRecord) timeout(view Session, shown bool) {
 	}
 }
 
-func (r *modelRecord) declineBlacklisted(view Session) {
+func modelListDecision(p policy) Decision {
+	return map[peerlist.Kind]Decision{peerlist.Blacklist: DecisionDecline, peerlist.Allowlist: DecisionApprove}[p.Standing]
+}
+
+func (r *modelRecord) decideListed(view Session) {
 	r.present = view.State == StatePresenting
-	r.decide(DecisionDecline, ReasonBlacklisted)
+	decision := modelListDecision(r.input.policy)
+	r.decide(decision, map[Decision]Reason{DecisionDecline: ReasonBlacklisted, DecisionApprove: ReasonAllowlisted}[decision])
 	r.settled = view.Inflight
 }
 
@@ -276,8 +281,8 @@ func (r *modelRecord) recover(view Session) {
 	switch {
 	case r.input.event.ChatRemoved:
 		r.close(ResultChatClosed)
-	case r.input.policy.Blacklisted && view.State != StateDeciding:
-		r.declineBlacklisted(view)
+	case modelListDecision(r.input.policy) != "" && view.State != StateDeciding:
+		r.decideListed(view)
 	case view.State == StatePresenting:
 		r.ambiguous = true
 		if afterWindow {
@@ -601,9 +606,11 @@ func modelEffects(before, after Session, rec modelRecord) []effect {
 		effects = append(effects, latency)
 	}
 	if rec.settled {
-		effects = append(effects, effect{Reply: &replyEffect{
-			Kind: replyCheck, Status: http.StatusOK, Seq: before.Seq, Result: "declined",
-		}})
+		reply := replyEffect{Kind: replyCheck, Status: http.StatusOK, Seq: before.Seq, Result: "declined"}
+		if after.Decision == DecisionApprove {
+			reply = replyEffect{Kind: replyAwaitApproval, Seq: before.Seq}
+		}
+		effects = append(effects, effect{Reply: &reply})
 	}
 	if rec.reply != 0 && rec.result == "" {
 		effects = append(effects, effect{Reply: modelReply(before, after, rec)})
@@ -746,7 +753,10 @@ func modelRandomInput(rng *rand.Rand, state Session, previous time.Time) modelIn
 		events = append(events, eventAnswerResult, eventAnswerResult, eventFallbackResult, eventMemberResult, eventCooldownNoticeResult, eventResend)
 	}
 	if rng.IntN(9) == 0 {
-		events = append(events, eventChatRemoved, eventAbandon, eventBlacklisted)
+		events = append(events, eventChatRemoved, eventAbandon)
+	}
+	if rng.IntN(3) == 0 {
+		events = append(events, eventListed)
 	}
 	kind := events[rng.IntN(len(events))]
 	event := event{Kind: kind, QueryID: state.QueryID, Seq: state.Seq, Attempt: int(state.Attempts) + 1, For: state.Deadline}
@@ -785,8 +795,8 @@ func modelRandomInput(rng *rand.Rand, state Session, previous time.Time) modelIn
 	}
 	choices := []Decision{DecisionQueue, DecisionDecline}
 	policy := policy{
-		Blacklisted: rng.IntN(4) == 0,
-		Timeout:     time.Duration(1+rng.IntN(9)) * time.Second, MaxAttempts: 1 + rng.IntN(5),
+		Standing: []peerlist.Kind{"", "", peerlist.Blacklist, peerlist.Allowlist}[rng.IntN(4)],
+		Timeout:  time.Duration(1+rng.IntN(9)) * time.Second, MaxAttempts: 1 + rng.IntN(5),
 		OnFail: choices[rng.IntN(2)], OnTimeout: choices[rng.IntN(2)], OnClientFail: choices[rng.IntN(2)],
 		OnAdProfile: []Decision{DecisionApprove, DecisionQueue, DecisionDecline}[rng.IntN(3)],
 	}
@@ -857,11 +867,7 @@ func modelCheckInvariants(t *testing.T, before, after Session, input modelInput,
 	if input.event.Kind == eventExpire && before.State != StatePresented && before != after {
 		t.Fatalf("expiry timer changed a session in %s: %+v", before.State, after)
 	}
-	if input.policy.Blacklisted && before.State != StateDeciding && before.State != after.State &&
-		input.event.Kind != eventChatRemoved && input.event.Kind != eventAbandon && !input.event.ChatRemoved &&
-		(after.State != StateDeciding || after.Decision != DecisionDecline || after.Reason != ReasonBlacklisted) {
-		t.Fatalf("event %+v moved a blacklisted applicant from %s to %+v", input.event, before.State, after)
-	}
+	modelCheckLists(t, before, after, input, effects)
 	if !before.Deadline.IsZero() && before.Deadline != after.Deadline {
 		t.Fatalf("deadline changed from %v to %v", before.Deadline, after.Deadline)
 	}
@@ -895,6 +901,44 @@ func modelCheckInvariants(t *testing.T, before, after Session, input modelInput,
 				t.Fatalf("verification grant lacks a sequenced, committed presentation: %+v, %+v, %+v", committed, after, check)
 			}
 		}
+	}
+}
+
+// modelCheckLists holds for the lists as they are when the event runs, however the applicant got on or off them.
+func modelCheckLists(t *testing.T, before, after Session, input modelInput, effects []effect) {
+	t.Helper()
+	if before.State == StateDeciding && (after.Decision != before.Decision || !after.DecidingSince.Equal(before.DecidingSince)) {
+		t.Fatalf("event %+v replaced the decision of %+v with %+v", input.event, before, after)
+	}
+	if before.State == StateDeciding || before.State == StateClosed {
+		return
+	}
+	var decision Decision
+	var reason Reason
+	mirrored := input.policy
+	switch input.policy.Standing {
+	case peerlist.Blacklist:
+		decision, reason, mirrored.Standing = DecisionDecline, ReasonBlacklisted, peerlist.Allowlist
+	case peerlist.Allowlist:
+		decision, reason, mirrored.Standing = DecisionApprove, ReasonAllowlisted, peerlist.Blacklist
+	default:
+		if after.Reason == ReasonBlacklisted || after.Reason == ReasonAllowlisted || input.event.Kind == eventListed && before != after {
+			t.Fatalf("event %+v moved an applicant who is on no list from %+v to %+v", input.event, before, after)
+		}
+		return
+	}
+	isDecided := after.State == StateDeciding && after.Decision == decision && after.Reason == reason
+	if isEnd := input.event.Kind == eventChatRemoved || input.event.Kind == eventAbandon || input.event.ChatRemoved; !isEnd &&
+		!isDecided && (before.State != after.State || input.event.Kind == eventListed) {
+		t.Fatalf("event %+v moved an applicant whom a list decides about (%s) from %s to %+v", input.event, reason, before.State, after)
+	}
+	if isDecided && !slices.ContainsFunc(effects, func(e effect) bool { return e.Send != nil && e.Send.Decision == decision }) {
+		t.Fatalf("event %+v did not send the %s at once: %v", input.event, decision, modelDescribeEffects(effects))
+	}
+	// What declines someone on the blacklist approves someone on the whitelist.
+	if other, _ := step(before, input.event, input.at, mirrored); other.State != after.State || other.Seq != after.Seq ||
+		isDecided && other.Decision == after.Decision {
+		t.Fatalf("event %+v on %+v led to %+v, but on the other list to %+v", input.event, before, after, other)
 	}
 }
 

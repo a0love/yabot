@@ -45,6 +45,7 @@ const copy = {
     reasons: {
       verified: "验证通过",
       blacklisted: "黑名单",
+      allowlisted: "白名单",
       degraded: "群状态异常",
       disabled: "关闭了验证",
       raid: "申请激增",
@@ -94,6 +95,7 @@ const copy = {
     reasons: {
       verified: "Verified",
       blacklisted: "Blacklisted",
+      allowlisted: "Whitelisted",
       degraded: "Group needs attention",
       disabled: "Verification off",
       raid: "Request flood",

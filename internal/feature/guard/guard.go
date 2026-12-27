@@ -20,6 +20,7 @@ import (
 	"github.com/a0love/yabot/internal/tenant/chats"
 	"github.com/a0love/yabot/internal/tenant/erasure"
 	"github.com/a0love/yabot/internal/tenant/notify"
+	"github.com/a0love/yabot/internal/tenant/peerlist"
 	"github.com/a0love/yabot/internal/tenant/settings"
 	"github.com/a0love/yabot/internal/verifier"
 )
@@ -79,7 +80,8 @@ type Deps struct {
 	StatsLocation *time.Location
 	Log           *slog.Logger
 	Metrics       *metrics.Set
-	Blacklisted   func(chatID, userID int64) bool
+	// Standing returns the list that decides about the user's applications, as in peerlist. If nil, no list does.
+	Standing      func(chatID, userID int64) peerlist.Kind
 	PublicBaseURL string
 	BotUsername   string
 	// HMACKey signs private verification links; it must be 32 bytes.

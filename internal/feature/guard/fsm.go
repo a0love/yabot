@@ -7,6 +7,7 @@ import (
 
 	"github.com/a0love/yabot/internal/platform/dispatch"
 	"github.com/a0love/yabot/internal/platform/sender"
+	"github.com/a0love/yabot/internal/tenant/peerlist"
 	"github.com/a0love/yabot/internal/verifier"
 )
 
@@ -15,9 +16,11 @@ type policy struct {
 	MaxAttempts                     int
 	OnFail, OnTimeout, OnClientFail Decision
 	OnAdProfile                     Decision
-	// Blacklisted is read when the event runs: completions can overtake eventBlacklisted, and a restart loses it.
-	Blacklisted bool
+	// Standing is read when the event runs: completions can overtake eventListed, and a restart loses it.
+	Standing peerlist.Kind
 }
+
+func (p policy) isListed() bool { return p.Standing != "" }
 
 type eventKind uint8
 
@@ -36,7 +39,7 @@ const (
 	eventRecover
 	eventAbandon
 	eventMemberResult
-	eventBlacklisted // The applicant was blacklisted after applying.
+	eventListed // The applicant was put on the blacklist or the whitelist after applying.
 )
 
 type event struct {
@@ -166,7 +169,7 @@ const (
 )
 
 // step expects an API or asynchronous event to carry its query identity. Recovery,
-// abandonment, blacklisting, and chat removal are addressed directly to the supplied session.
+// abandonment, listing, and chat removal are addressed directly to the supplied session.
 func step(s Session, ev event, now time.Time, p policy) (Session, []effect) {
 	var kind replyKind
 	switch ev.Kind {
@@ -192,10 +195,10 @@ func step(s Session, ev event, now time.Time, p policy) (Session, []effect) {
 		}
 	}
 	switch {
-	case ev.Kind == eventBlacklisted && undecided(s.State),
-		p.Blacklisted && ev.Kind == eventCheckResult && s.State == StateVerifying,
-		p.Blacklisted && ev.Kind == eventExpire && s.State == StatePresented:
-		return declineBlacklisted(s, now, p)
+	case p.isListed() && (ev.Kind == eventListed && undecided(s.State) ||
+		ev.Kind == eventCheckResult && s.State == StateVerifying ||
+		ev.Kind == eventExpire && s.State == StatePresented):
+		return decideListed(s, now, p)
 	case ev.Kind == eventP0Result && s.State == StatePresenting:
 		return handleP0(s, ev.SendResult, now, p)
 	case (ev.Kind == eventAnswerResult || ev.Kind == eventFallbackResult) && s.State == StateDeciding:
@@ -212,8 +215,8 @@ func step(s Session, ev event, now time.Time, p policy) (Session, []effect) {
 	case ev.Kind == eventResend && s.State == StateDeciding && !s.presentWindow():
 		s.Seq++
 		return s, []effect{send(s, answerMethod)}
-	case ev.Kind == eventBlacklisted && s.State == StateDeciding:
-		// The decision already made stands; its answer may be on the way to Telegram.
+	case ev.Kind == eventListed && validStoredState(s.State):
+		// Taken off the list again, or already decided. That decision stands; its answer may be on the way to Telegram.
 		return s, nil
 	case ev.Kind == eventChatRemoved && validStoredState(s.State):
 		return closeSession(s, ResultChatClosed, now)
@@ -233,8 +236,8 @@ func handleAPI(s Session, ev event, now time.Time, p policy, kind replyKind) (Se
 	}
 	var effects []effect
 	switch {
-	case p.Blacklisted && undecided(s.State):
-		s, effects = declineBlacklisted(s, now, p)
+	case p.isListed() && undecided(s.State):
+		s, effects = decideListed(s, now, p)
 	case s.State == StatePresented && !now.Before(s.Deadline):
 		s, effects = expire(s, now, p)
 	}
@@ -379,8 +382,8 @@ func recoverSession(s Session, removed bool, now time.Time, p policy) (Session, 
 	switch {
 	case removed:
 		return closeSession(s, ResultChatClosed, now)
-	case p.Blacklisted && undecided(s.State):
-		return declineBlacklisted(s, now, p)
+	case p.isListed() && undecided(s.State):
+		return decideListed(s, now, p)
 	case s.State == StatePresenting:
 		s.P0Ambiguous = true
 		s.Seq++
@@ -407,16 +410,21 @@ func undecided(state State) bool {
 	return state == StatePresenting || state == StatePresented || state == StateVerifying
 }
 
-func declineBlacklisted(s Session, now time.Time, p policy) (Session, []effect) {
+// decideListed declines someone on the blacklist and approves someone on the whitelist.
+func decideListed(s Session, now time.Time, p policy) (Session, []effect) {
 	if s.State == StatePresenting {
-		// The page may already be on its way, so the decline gets the retries and fallback of a presented session.
+		// The page may already be on its way, so the decision gets the retries and fallback of a presented session.
 		s = present(s, now, p)
 	}
-	next, effects := decide(s, DecisionDecline, ReasonBlacklisted, now)
+	decision, reason := DecisionApprove, ReasonAllowlisted
+	reply := replyEffect{Kind: replyAwaitApproval, Seq: s.Seq}
+	if p.Standing == peerlist.Blacklist {
+		decision, reason = DecisionDecline, ReasonBlacklisted
+		reply = replyEffect{Kind: replyCheck, Status: http.StatusOK, Seq: s.Seq, Result: pendingResult(decision)}
+	}
+	next, effects := decide(s, decision, reason, now)
 	if s.Inflight {
-		effects = append(effects, effect{Reply: &replyEffect{
-			Kind: replyCheck, Status: http.StatusOK, Seq: s.Seq, Result: pendingResult(next.Decision),
-		}})
+		effects = append(effects, effect{Reply: &reply})
 	}
 	return next, effects
 }

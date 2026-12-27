@@ -24,6 +24,7 @@ import (
 	"github.com/a0love/yabot/internal/tenant/chats"
 	"github.com/a0love/yabot/internal/tenant/contract"
 	"github.com/a0love/yabot/internal/tenant/notify"
+	"github.com/a0love/yabot/internal/tenant/peerlist"
 	"github.com/a0love/yabot/internal/verifier"
 )
 
@@ -256,8 +257,22 @@ func TestPrivateApplicationOutcomes(t *testing.T) {
 		reason    Reason
 	}{
 		{name: "blacklisted applicants are declined without a deadline", age: time.Second,
-			configure: func(d *Deps) { d.Blacklisted = func(int64, int64) bool { return true } },
+			configure: func(d *Deps) { d.Standing = onList(peerlist.Blacklist) },
 			method:    declineMethod, result: ResultDeclined, reason: ReasonBlacklisted},
+		{name: "whitelisted applicants are approved without a deadline or verification", age: time.Second,
+			configure: func(d *Deps) { d.Standing = onList(peerlist.Allowlist) },
+			method:    approveMethod, result: ResultApproved, reason: ReasonAllowlisted},
+		{name: "whitelisted applicants are approved with verification switched off", age: time.Second,
+			configure: func(d *Deps) { d.Standing = onList(peerlist.Allowlist) }, setting: [2]string{"enabled", "false"},
+			method: approveMethod, result: ResultApproved, reason: ReasonAllowlisted},
+		{name: "applicants moved between the lists right after the read are not left to administrators", age: time.Second,
+			configure: func(d *Deps) {
+				var moves atomic.Int64
+				d.Standing = func(int64, int64) peerlist.Kind {
+					return []peerlist.Kind{peerlist.Allowlist, peerlist.Blacklist}[(moves.Add(1)-1)%2]
+				}
+			}, setting: [2]string{"enabled", "false"},
+			method: approveMethod, result: ResultApproved, reason: ReasonAllowlisted},
 		{name: "disabled verification leaves the request without sending anything", age: time.Second,
 			setting: [2]string{"enabled", "false"}, result: ResultQueued, reason: ReasonDisabled},
 		{name: "a request near the messaging window is missed", age: privateWindow, result: ResultMissed},
@@ -647,7 +662,7 @@ func TestPrivateBlacklistDeclineIsSentAgainAfterTheSenderCannotDeliver(t *testin
 		"busy":  sender.RejectedResult(sender.ErrBusy),
 	} {
 		t.Run(name, func(t *testing.T) {
-			p := newPrivateRuntime(t, func(d *Deps) { d.Blacklisted = func(int64, int64) bool { return true } })
+			p := newPrivateRuntime(t, func(d *Deps) { d.Standing = onList(peerlist.Blacklist) })
 			resend := p.clock.Now().Add(decisionRetryDelay)
 			receipt := p.apply(apiUser, 1, time.Second, "")
 			p.db.awaitCommit(t)
@@ -741,7 +756,8 @@ func TestPrivateDecisionsSkipTheDeliveryPrediction(t *testing.T) {
 		name string
 		set  func(*applicationTestFacts)
 	}{
-		{"decline", func(f *applicationTestFacts) { f.blacklisted = true }},
+		{"decline", func(f *applicationTestFacts) { f.standing = peerlist.Blacklist }},
+		{"approve", func(f *applicationTestFacts) { f.standing = peerlist.Allowlist }},
 		{"queue", func(f *applicationTestFacts) { f.enabled = false }},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

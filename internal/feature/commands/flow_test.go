@@ -658,7 +658,7 @@ func startShardedCommandFlow(t *testing.T, shards, tickets int, settingsStore se
 	}
 	deps.Now = time.Now
 	deps.Moderation, err = moderation.New(moderation.Deps{Authz: deps.Authz, Lists: deps.Lists.(flowListAdder), Chats: deps.Chats,
-		Sender: deps.Sender, DeclinePending: func(int64, int64) {}})
+		Sender: deps.Sender, DecidePending: func(int64, int64) {}})
 	checkFlow(t, err)
 	c, err := commands.New(deps)
 	checkFlow(t, err)
@@ -955,7 +955,7 @@ func assertFlowReplyInThread(t *testing.T, call flowBotCall, messageID int, thre
 
 func assertFlowBlacklist(t *testing.T, lists *peerlist.Lists, want bool) {
 	t.Helper()
-	if got := lists.Blacklisted(flowChat, flowTarget); got != want {
+	if got := lists.Standing(flowChat, flowTarget) == peerlist.Blacklist; got != want {
 		t.Errorf("in-memory blacklist membership = %v, want %v", got, want)
 	}
 	entries, _, _, err := lists.Page(t.Context(), peerlist.Blacklist, flowChat, 0)

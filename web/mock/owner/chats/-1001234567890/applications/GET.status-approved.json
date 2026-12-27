@@ -20,7 +20,7 @@
       {
         "id": 6301178848,
         "status": "approved",
-        "reason": "verified",
+        "reason": "allowlisted",
         "mode": "query",
         "requested_at": 1796464920000
       }

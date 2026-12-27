@@ -105,8 +105,8 @@ func readAll(t *testing.T, lists *peerlist.Lists, kind peerlist.Kind, chatID int
 
 func assertPeer(t *testing.T, lists *peerlist.Lists, chatID, peerID int64, wantBlacklisted, wantOperator bool) {
 	t.Helper()
-	if got := lists.Blacklisted(chatID, peerID); got != wantBlacklisted {
-		t.Errorf("Blacklisted(%d, %d) = %t, want %t", chatID, peerID, got, wantBlacklisted)
+	if got := lists.Standing(chatID, peerID); (got == peerlist.Blacklist) != wantBlacklisted {
+		t.Errorf("Standing(%d, %d) = %q, want the blacklist: %t", chatID, peerID, got, wantBlacklisted)
 	}
 	if got := lists.Operator(chatID, peerID); got != wantOperator {
 		t.Errorf("Operator(%d, %d) = %t, want %t", chatID, peerID, got, wantOperator)
@@ -560,11 +560,11 @@ func TestWriterPublishesMembership(t *testing.T) {
 	var published []bool
 	var lists *peerlist.Lists
 	lists = startLists(t, hookedStore{Store: s, settled: func() {
-		published = append(published, lists.Blacklisted(chat, 1))
+		published = append(published, lists.Standing(chat, 1) == peerlist.Blacklist)
 	}}, nil)
 	ctx, cancel := context.WithCancel(t.Context())
 	readMembership := func() {
-		lists.Blacklisted(chat, 1)
+		lists.Standing(chat, 1)
 		lists.Operator(chat, 1)
 		lists.Banned(chat)
 	}
@@ -623,7 +623,7 @@ func TestAcceptedAddWaitsForCallbackAfterCancellation(t *testing.T) {
 		case err := <-result:
 			t.Fatalf("Add returned before commit: %v", err)
 		}
-		if lists.Blacklisted(-100, 1) {
+		if lists.Standing(-100, 1) != "" {
 			t.Error("Add published membership before its completion callback")
 		}
 		cancel()
@@ -637,7 +637,7 @@ func TestAcceptedAddWaitsForCallbackAfterCancellation(t *testing.T) {
 		if err := <-result; err != nil {
 			t.Fatalf("committed Add = %v, want nil", err)
 		}
-		if !lists.Blacklisted(-100, 1) {
+		if lists.Standing(-100, 1) != peerlist.Blacklist {
 			t.Error("committed Add was not visible when it returned")
 		}
 	})

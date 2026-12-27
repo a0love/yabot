@@ -58,8 +58,8 @@ func TestBanFromTheApplicantSheet(t *testing.T) {
 			})
 			response := f.write(t, http.MethodPost, applicantPath+"5/ban", "", "", signedAuthorization(ownerID, "en", f.now))
 			assertResponse(t, response, http.StatusOK, fmt.Sprintf(`{"outcome":%q}`, tc.outcome))
-			if listed := lists.Blacklisted(fixtureChatID, 5); listed != tc.listed || (len(f.declined) == 1) != tc.listed {
-				t.Errorf("listed = %t, declined applications = %v, want both only if listed is %t", listed, f.declined, tc.listed)
+			if listed := lists.Standing(fixtureChatID, 5) == peerlist.Blacklist; listed != tc.listed || (len(f.decided) == 1) != tc.listed {
+				t.Errorf("listed = %t, decided applications = %v, want both only if listed is %t", listed, f.decided, tc.listed)
 			}
 		})
 	}
@@ -85,8 +85,8 @@ func TestBanRequiresTheLiveOwner(t *testing.T) {
 			assertResponse(t, response, tc.status, errorJSON(tc.code, tc.text))
 		})
 	}
-	if len(f.declined) != 0 {
-		t.Errorf("rejected bans declined applications %v", f.declined)
+	if len(f.decided) != 0 {
+		t.Errorf("rejected bans decided applications %v", f.decided)
 	}
 }
 
@@ -113,7 +113,7 @@ func TestBanStopsWhenTheChatChangesHands(t *testing.T) {
 	})
 	response := f.write(t, http.MethodPost, applicantPath+"5/ban", "", "", signedAuthorization(ownerID, "en", f.now))
 	assertResponse(t, response, http.StatusForbidden, errorJSON("forbidden", "Access denied."))
-	if lists.Blacklisted(fixtureChatID, 5) || len(f.declined) != 0 {
-		t.Errorf("a former owner's ban took effect, declined %v", f.declined)
+	if lists.Standing(fixtureChatID, 5) != "" || len(f.decided) != 0 {
+		t.Errorf("a former owner's ban took effect, decided %v", f.decided)
 	}
 }

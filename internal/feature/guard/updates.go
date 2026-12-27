@@ -31,18 +31,22 @@ func (g *Guard) handleApplication(_ context.Context, sh *dispatch.Shard, u *mode
 	}
 }
 
-func (g *Guard) isBlacklisted(chatID, userID int64) bool {
-	return g.deps.Blacklisted != nil && g.deps.Blacklisted(chatID, userID)
+func (g *Guard) standing(chatID, userID int64) peerlist.Kind {
+	if g.deps.Standing == nil {
+		return ""
+	}
+	return g.deps.Standing(chatID, userID)
 }
 
-// DeclineBlacklisted declines the user's undecided application in the chat, if any. Call it once the blacklist entry
-// is visible to Deps.Blacklisted. It returns without waiting; a full or stopped dispatcher only logs.
-func (g *Guard) DeclineBlacklisted(chatID, userID int64) {
+// DecideListed declines or approves the user's undecided application in the chat, if any, according to the list they
+// are on. Call it once the new entry is visible to Deps.Standing. It returns without waiting; a full or stopped
+// dispatcher only logs.
+func (g *Guard) DecideListed(chatID, userID int64) {
 	k := keyOf(chatID, userID)
-	work := &eventWork{source: Session{Chat: chatID, User: userID}, event: event{Kind: eventBlacklisted}}
+	work := &eventWork{source: Session{Chat: chatID, User: userID}, event: event{Kind: eventListed}}
 	err := g.deps.Dispatcher.Submit(k, func(_ context.Context, sh *dispatch.Shard) { sh.DeferInternal(k, g.item(work)) })
 	if err != nil {
-		g.observe(work.source, "blacklist_decline_dropped", slog.LevelError)
+		g.observe(work.source, "list_decision_dropped", slog.LevelError)
 	}
 }
 
@@ -90,7 +94,7 @@ func (g *Guard) runApplication(sh *dispatch.Shard, k dispatch.Key, local *shardS
 			}
 			return raiding
 		},
-		isBlacklisted: func() bool { return g.isBlacklisted(s.Chat, s.User) },
+		standing: func() peerlist.Kind { return g.standing(s.Chat, s.User) },
 		reserveChat: func() bool {
 			w.claim.chat = g.quota.takeChat(s.Chat)
 			return w.claim.chat

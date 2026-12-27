@@ -134,13 +134,6 @@ func (l *Lists) Start(ctx context.Context) error {
 
 func (l *Lists) Stop(context.Context) error { return nil }
 
-func (l *Lists) Blacklisted(chatID, userID int64) bool {
-	l.mu.RLock()
-	defer l.mu.RUnlock()
-	return l.members.contains(listKey{chatID, Blacklist}, userID) ||
-		l.members.contains(listKey{Global, Blacklist}, userID)
-}
-
 func (l *Lists) Banned(chatID int64) bool {
 	return l.Listed(Blacklist, Global, chatID)
 }

@@ -438,7 +438,7 @@ func newModerationFixture(t *testing.T) *moderationFixture {
 		t.Fatal(err)
 	}
 	bans, err := moderation.New(moderation.Deps{Authz: z, Lists: f, Chats: f, Sender: f, Now: func() time.Time { return f.commands.deps.Now() },
-		DeclinePending: func(chatID, userID int64) { f.declined = append(f.declined, [2]int64{chatID, userID}) }})
+		DecidePending: func(chatID, userID int64) { f.declined = append(f.declined, [2]int64{chatID, userID}) }})
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -505,7 +505,7 @@ type consoleFixture struct {
 	now           time.Time
 	enqueues      atomic.Int64
 	telegramCalls atomic.Int64
-	declined      [][2]int64
+	decided       [][2]int64
 }
 
 // emptyLists panics on writes.
@@ -619,7 +619,7 @@ func newConsoleFixture(t *testing.T, options fixtureOptions, configure func(*Dep
 		configure(&deps)
 	}
 	if deps.Moderation, err = moderation.New(moderation.Deps{Authz: authorizer, Lists: deps.Lists, Chats: deps.Chats, Sender: deps.Sender,
-		DeclinePending: func(chatID, userID int64) { f.declined = append(f.declined, [2]int64{chatID, userID}) }}); err != nil {
+		DecidePending: func(chatID, userID int64) { f.decided = append(f.decided, [2]int64{chatID, userID}) }}); err != nil {
 		t.Fatal(err)
 	}
 	if f.console, err = New(deps); err != nil {

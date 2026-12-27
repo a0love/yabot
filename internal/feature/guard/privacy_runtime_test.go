@@ -13,6 +13,7 @@ import (
 	"github.com/a0love/yabot/internal/platform/sender"
 	"github.com/a0love/yabot/internal/platform/store"
 	"github.com/a0love/yabot/internal/platform/telegram"
+	"github.com/a0love/yabot/internal/tenant/peerlist"
 	"github.com/a0love/yabot/internal/verifier"
 )
 
@@ -172,7 +173,12 @@ func TestPrivacyDeleteUserBeforeVerificationReturnsOnlyGlobalQuota(t *testing.T)
 	const otherChat, verifyingUser = apiChat - 1, apiUser + 1
 	r, _ := newPrivacyRuntime(t, func(d *Deps, _ *dispatch.Deps) {
 		d.MaxActivePerChat, d.MaxActiveTotal = 1, 2
-		d.Blacklisted = func(chat, user int64) bool { return chat == apiChat && user == apiUser }
+		d.Standing = func(chat, user int64) peerlist.Kind {
+			if chat == apiChat && user == apiUser {
+				return peerlist.Blacklist
+			}
+			return ""
+		}
 	})
 	patchRuntimeSettings(t, r, apiChat, "raid_policy", `"ignore"`)
 	openPrivacySession(t, r, apiChat, verifyingUser, 1, "verifying")

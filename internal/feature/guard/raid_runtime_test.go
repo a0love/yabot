@@ -11,6 +11,7 @@ import (
 	"github.com/a0love/yabot/internal/platform/sender"
 	"github.com/a0love/yabot/internal/platform/telegram"
 	"github.com/a0love/yabot/internal/tenant/notify"
+	"github.com/a0love/yabot/internal/tenant/peerlist"
 )
 
 func TestPrivateBacklogDoesNotCountTowardRaid(t *testing.T) {
@@ -90,7 +91,12 @@ WHEN NEW.user_id = 12 BEGIN SELECT RAISE(ABORT, 'test history failure'); END`)
 					d.Store = db
 					d.Chats = guardAPITestChats{title: title}
 					d.Notifier = noticeSink(func(n notify.Notice) { notices <- n })
-					d.Blacklisted = func(_, user int64) bool { return user == 2 }
+					d.Standing = func(_, user int64) peerlist.Kind {
+						if user == 2 {
+							return peerlist.Blacklist
+						}
+						return ""
+					}
 				})
 				patchRuntimeSettings(t, r, chat, "raid_rate", "1")
 				patchRuntimeSettings(t, r, chat, "raid_policy", `"queue"`)

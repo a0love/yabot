@@ -14,6 +14,7 @@ import (
 	"github.com/a0love/yabot/internal/platform/store"
 	"github.com/a0love/yabot/internal/platform/telegram"
 	"github.com/a0love/yabot/internal/tenant/chats"
+	"github.com/a0love/yabot/internal/tenant/peerlist"
 )
 
 func TestRuntimeFailedApplicationCanBeRetried(t *testing.T) {
@@ -232,14 +233,14 @@ func TestRuntimeQuotaIsSharedByShardsAndReturnedOnClose(t *testing.T) {
 			r := newRuntime(t, func(d *Deps, dd *dispatch.Deps) {
 				dd.Shards = 2
 				d.MaxActiveTotal, d.MaxActivePerChat = tc.total, tc.perChat
-				d.Blacklisted = func(int64, int64) bool {
+				d.Standing = func(int64, int64) peerlist.Kind {
 					select {
 					case <-gate:
 					default:
 						entered <- struct{}{}
 						<-gate
 					}
-					return false
+					return ""
 				}
 			})
 			otherUser := runtimeUserOnOtherShard(t, r, chat, firstUser)
@@ -328,11 +329,11 @@ func TestRuntimePanicSettlesApplicationAndReleasesHold(t *testing.T) {
 				dd.TicketsPerShard = 1
 				d.MaxActiveTotal, d.MaxActivePerChat = 1, 1
 				if phase == "application" {
-					d.Blacklisted = func(int64, int64) bool {
+					d.Standing = func(int64, int64) peerlist.Kind {
 						if injected.Swap(false) {
-							panic("blacklist lookup panicked")
+							panic("list lookup panicked")
 						}
-						return false
+						return ""
 					}
 				}
 				if phase == "write_commit" {

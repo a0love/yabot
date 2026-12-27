@@ -19,6 +19,7 @@ import (
 	"github.com/a0love/yabot/internal/platform/sender"
 	"github.com/a0love/yabot/internal/platform/store"
 	"github.com/a0love/yabot/internal/platform/telegram"
+	"github.com/a0love/yabot/internal/tenant/peerlist"
 	"github.com/go-telegram/bot"
 )
 
@@ -277,7 +278,12 @@ func TestTimedDecisionUsesReservedTicket(t *testing.T) {
 	db := newGuardTestStore(t)
 	r := newRuntime(t, func(d *Deps, dispatcher *dispatch.Deps) {
 		d.Store, dispatcher.Shards, dispatcher.TicketsPerShard = db, 1, 4
-		d.Blacklisted = func(c, _ int64) bool { return c == newChat }
+		d.Standing = func(c, _ int64) peerlist.Kind {
+			if c == newChat {
+				return peerlist.Blacklist
+			}
+			return ""
+		}
 	})
 	now := r.clock.Now()
 	var sessions []Session

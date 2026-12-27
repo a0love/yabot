@@ -11,15 +11,17 @@ import (
 	"github.com/a0love/yabot/internal/platform/dispatch"
 	"github.com/a0love/yabot/internal/platform/sender"
 	"github.com/a0love/yabot/internal/tenant/chats"
+	"github.com/a0love/yabot/internal/tenant/peerlist"
 	"github.com/a0love/yabot/internal/tenant/settings"
 )
 
 type applicationTestFacts struct {
-	chat                                                           chats.ChatState
-	age                                                            time.Duration
-	raiding, enabled, blacklisted, chatFull, globalFull, wouldMiss bool
-	raidPolicy                                                     string
-	retryCooldown                                                  settings.Seconds
+	chat                                              chats.ChatState
+	age                                               time.Duration
+	raiding, enabled, chatFull, globalFull, wouldMiss bool
+	raidPolicy                                        string
+	retryCooldown                                     settings.Seconds
+	standing                                          peerlist.Kind
 }
 
 func applicationFixture() (application, applicationTestFacts) {
@@ -58,7 +60,10 @@ func (f applicationTestFacts) decide(in application) (applicationResult, []strin
 			calls = append(calls, "settings")
 			return Settings{Enabled: f.enabled, RaidPolicy: f.raidPolicy, RetryCooldown: f.retryCooldown}
 		},
-		isBlacklisted: func() bool { return record("blacklist", f.blacklisted) },
+		standing: func() peerlist.Kind {
+			calls = append(calls, "standing")
+			return f.standing
+		},
 		reserveChat:   func() bool { return record("reserve_chat", !f.chatFull) },
 		reserveGlobal: func() bool { return record("global_limit", !f.globalFull) },
 		wouldMiss: func(presentBy time.Time) bool {
@@ -70,7 +75,7 @@ func (f applicationTestFacts) decide(in application) (applicationResult, []strin
 }
 
 func TestApplicationDecisionPriority(t *testing.T) {
-	checks := strings.Fields("chat age settings raid blacklist reserve_chat global_limit would_miss")
+	checks := strings.Fields("chat age settings raid standing reserve_chat global_limit would_miss")
 	through := func(last string) []string { return checks[:slices.Index(checks, last)+1] }
 	capacityChecks := checks[len(through("reserve_chat")):]
 	for _, tc := range []struct {
@@ -110,27 +115,39 @@ func TestApplicationDecisionPriority(t *testing.T) {
 			f.chat, f.raiding, f.globalFull, f.wouldMiss = chats.Removed, true, true, true
 		}, through("age"), applicationDirectQueue, "", "", "", true},
 		{"degraded_precedes_blacklisted", func(_ *application, f *applicationTestFacts) {
-			f.chat, f.blacklisted = chats.Degraded, true
-		}, slices.Concat(through("raid"), capacityChecks), applicationCreate, "", DecisionQueue, ReasonDegraded, false},
+			f.chat, f.standing = chats.Degraded, peerlist.Blacklist
+		}, slices.Concat(through("standing"), capacityChecks), applicationCreate, "", DecisionQueue, ReasonDegraded, false},
 		{"blacklisted_precedes_disabled", func(_ *application, f *applicationTestFacts) {
-			f.blacklisted, f.enabled = true, false
-		}, slices.Concat(through("blacklist"), capacityChecks), applicationCreate, "", DecisionDecline, ReasonBlacklisted, false},
+			f.standing, f.enabled = peerlist.Blacklist, false
+		}, slices.Concat(through("standing"), capacityChecks), applicationCreate, "", DecisionDecline, ReasonBlacklisted, false},
+		{"allowlisted_precedes_disabled", func(_ *application, f *applicationTestFacts) {
+			f.standing, f.enabled = peerlist.Allowlist, false
+		}, slices.Concat(through("standing"), capacityChecks), applicationCreate, "", DecisionApprove, ReasonAllowlisted, false},
+		{"allowlisted_precedes_cooldown", func(r *application, f *applicationTestFacts) {
+			f.standing, r.declinedAt = peerlist.Allowlist, r.now.Add(-time.Minute)
+		}, slices.Concat(through("standing"), capacityChecks), applicationCreate, "", DecisionApprove, ReasonAllowlisted, false},
+		{"allowlisted_precedes_raid_ignore_and_chat_limit", func(_ *application, f *applicationTestFacts) {
+			f.standing, f.raiding, f.raidPolicy, f.chatFull = peerlist.Allowlist, true, "ignore", true
+		}, slices.Concat(through("standing"), capacityChecks), applicationCreate, "", DecisionApprove, ReasonAllowlisted, false},
+		{"degraded_precedes_allowlisted", func(_ *application, f *applicationTestFacts) {
+			f.chat, f.standing = chats.Degraded, peerlist.Allowlist
+		}, slices.Concat(through("standing"), capacityChecks), applicationCreate, "", DecisionQueue, ReasonDegraded, false},
 		{"disabled_precedes_cooldown", func(r *application, f *applicationTestFacts) {
 			f.enabled, r.declinedAt = false, r.now.Add(-time.Minute)
-		}, slices.Concat(through("blacklist"), capacityChecks), applicationCreate, "", DecisionQueue, ReasonDisabled, false},
+		}, slices.Concat(through("standing"), capacityChecks), applicationCreate, "", DecisionQueue, ReasonDisabled, false},
 		{"cooldown_precedes_raid_ignore", func(r *application, f *applicationTestFacts) {
 			r.declinedAt, f.raiding, f.raidPolicy = r.now.Add(-time.Minute), true, "ignore"
 			r.cooldownNotified = true
-		}, slices.Concat(through("blacklist"), capacityChecks), applicationCreate, "", DecisionDecline, ReasonCooldown, false},
+		}, slices.Concat(through("standing"), capacityChecks), applicationCreate, "", DecisionDecline, ReasonCooldown, false},
 		{"raid_queue_precedes_chat_limit", func(_ *application, f *applicationTestFacts) {
 			f.raiding, f.raidPolicy, f.chatFull = true, "queue", true
-		}, slices.Concat(through("blacklist"), capacityChecks), applicationCreate, "", DecisionQueue, ReasonRaid, false},
+		}, slices.Concat(through("standing"), capacityChecks), applicationCreate, "", DecisionQueue, ReasonRaid, false},
 		{"raid_decline_precedes_chat_limit", func(_ *application, f *applicationTestFacts) {
 			f.raiding, f.raidPolicy, f.chatFull = true, "decline", true
-		}, slices.Concat(through("blacklist"), capacityChecks), applicationCreate, "", DecisionDecline, ReasonRaid, false},
+		}, slices.Concat(through("standing"), capacityChecks), applicationCreate, "", DecisionDecline, ReasonRaid, false},
 		{"raid_ignore_precedes_chat_and_global_limit", func(_ *application, f *applicationTestFacts) {
 			f.raiding, f.raidPolicy, f.chatFull, f.globalFull = true, "ignore", true, true
-		}, through("blacklist"), applicationMissed, "raid", "", "", false},
+		}, through("standing"), applicationMissed, "raid", "", "", false},
 		{"raid_challenge_still_presents", func(_ *application, f *applicationTestFacts) {
 			f.raiding = true
 		}, checks, applicationCreate, "", "", "", false},
@@ -151,13 +168,13 @@ func TestApplicationDecisionPriority(t *testing.T) {
 		}, through("global_limit"), applicationMissed, "global_limit", "", "", false},
 		{"global_limit_includes_pre_decision", func(_ *application, f *applicationTestFacts) {
 			f.enabled, f.globalFull = false, true
-		}, slices.Concat(through("blacklist"), capacityChecks[:1]), applicationMissed, "global_limit", "", "", false},
+		}, slices.Concat(through("standing"), capacityChecks[:1]), applicationMissed, "global_limit", "", "", false},
 		{"would_miss_rejects_verification", func(_ *application, f *applicationTestFacts) {
 			f.wouldMiss = true
 		}, through("would_miss"), applicationMissed, "would_miss", "", "", false},
 		{"would_miss_includes_pre_decision", func(_ *application, f *applicationTestFacts) {
-			f.blacklisted, f.wouldMiss = true, true
-		}, slices.Concat(through("blacklist"), capacityChecks[:2]), applicationMissed, "would_miss", "", "", false},
+			f.standing, f.wouldMiss = peerlist.Blacklist, true
+		}, slices.Concat(through("standing"), capacityChecks[:2]), applicationMissed, "would_miss", "", "", false},
 		{"unknown_chat_uses_supplied_default_settings", func(r *application, f *applicationTestFacts) {
 			f.chat, r.active = chats.NoRecord, nil
 		}, checks, applicationCreate, "", "", "", true},

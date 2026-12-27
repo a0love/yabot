@@ -78,7 +78,7 @@ func (g *Guard) item(w *eventWork) dispatch.Item {
 					return
 				}
 				w.source = s
-			case eventBlacklisted:
+			case eventListed:
 				if s.State == "" {
 					return
 				}
@@ -97,7 +97,7 @@ func (g *Guard) item(w *eventWork) dispatch.Item {
 			w.settings = cfg
 			p := policy{Timeout: cfg.Timeout.Duration(), MaxAttempts: cfg.MaxAttempts,
 				OnFail: Decision(cfg.OnFail), OnTimeout: Decision(cfg.OnTimeout), OnClientFail: Decision(cfg.OnClientFail), OnAdProfile: Decision(cfg.OnAdProfile),
-				Blacklisted: g.isBlacklisted(k.A, k.B)}
+				Standing: g.standing(k.A, k.B)}
 			next, effects := step(s, ev, now, p)
 			if ev.Kind == eventRecover {
 				spreadRecoveredExpiry(k, effects, now)

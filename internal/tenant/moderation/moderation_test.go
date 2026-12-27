@@ -29,8 +29,8 @@ type fixture struct {
 
 func (f *fixture) Member(context.Context, int64, int64) (authz.Member, error) { return f.member, nil }
 
-func (f *fixture) Add(_ context.Context, _ peerlist.Kind, _, _ int64, _ func() bool) error {
-	f.steps = append(f.steps, "add")
+func (f *fixture) Add(_ context.Context, kind peerlist.Kind, _, _ int64, _ func() bool) error {
+	f.steps = append(f.steps, "add "+string(kind))
 	return f.addErr
 }
 
@@ -43,7 +43,7 @@ func (f *fixture) Enqueue(r sender.Request) error {
 
 func newModeration(t *testing.T, f *fixture) *Moderation {
 	t.Helper()
-	m, err := New(Deps{Authz: f, Lists: f, Chats: f, Sender: f, DeclinePending: func(int64, int64) { f.steps = append(f.steps, "decline") }})
+	m, err := New(Deps{Authz: f, Lists: f, Chats: f, Sender: f, DecidePending: func(int64, int64) { f.steps = append(f.steps, "decide") }})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -73,7 +73,7 @@ func TestBanRemovalOutcomes(t *testing.T) {
 			if err != nil || got != tc.want {
 				t.Errorf("Ban = %q, %v, want %q", got, err, tc.want)
 			}
-			if want := []string{"add", "decline", "unbanChatMember"}; !slices.Equal(f.steps, want) {
+			if want := []string{"add blacklist", "decide", "unbanChatMember"}; !slices.Equal(f.steps, want) {
 				t.Errorf("steps = %v, want %v", f.steps, want)
 			}
 			if f.migrated != tc.result.Outcome.MigrateTo {
@@ -94,12 +94,24 @@ func TestBanCanceledDuringRemovalIsUnconfirmed(t *testing.T) {
 	}
 }
 
+func TestListingDecidesTheApplicationAfterTheWrite(t *testing.T) {
+	for _, kind := range []peerlist.Kind{peerlist.Blacklist, peerlist.Allowlist} {
+		f := &fixture{}
+		if err := newModeration(t, f).List(t.Context(), kind, testChat, testUser, nil); err != nil {
+			t.Fatal(err)
+		}
+		if want := []string{"add " + string(kind), "decide"}; !slices.Equal(f.steps, want) {
+			t.Errorf("steps = %v, want %v", f.steps, want)
+		}
+	}
+}
+
 func TestFailedBlacklistWriteDeclinesNothing(t *testing.T) {
 	f := &fixture{member: authz.Member{Present: true}, addErr: peerlist.ErrFull}
 	if _, err := newModeration(t, f).Ban(t.Context(), testChat, models.ChatTypeSupergroup, testUser, nil); !errors.Is(err, peerlist.ErrFull) {
 		t.Errorf("Ban = %v, want ErrFull", err)
 	}
-	if !slices.Equal(f.steps, []string{"add"}) {
+	if !slices.Equal(f.steps, []string{"add blacklist"}) {
 		t.Errorf("steps = %v, want only the failed write", f.steps)
 	}
 }

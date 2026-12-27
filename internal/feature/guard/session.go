@@ -47,6 +47,7 @@ type Reason string
 const (
 	ReasonVerified          Reason = "verified"
 	ReasonBlacklisted       Reason = "blacklisted"
+	ReasonAllowlisted       Reason = "allowlisted"
 	ReasonDegraded          Reason = "degraded"
 	ReasonDisabled          Reason = "disabled"
 	ReasonRaid              Reason = "raid"
