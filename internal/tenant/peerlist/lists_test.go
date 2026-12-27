@@ -7,6 +7,7 @@ import (
 	"math"
 	"slices"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -176,22 +177,22 @@ func TestMembershipSurvivesRestart(t *testing.T) {
 }
 
 func TestListCapacityAndIdempotency(t *testing.T) {
-	const chat = int64(-100)
 	s := openStore(t, storetest.TempDir(t))
-	limits := map[peerlist.Kind]int64{peerlist.Blacklist: 100_000, peerlist.Operators: 1000}
-	for kind, limit := range limits {
-		seedPeers(t, s, kind, chat, int(limit)-1)
+	limits := []struct {
+		kind        peerlist.Kind
+		chat, limit int64
+	}{{peerlist.Blacklist, -100, 100_000}, {peerlist.Allowlist, -101, 1000}, {peerlist.Operators, -100, 1000}}
+	for _, tc := range limits {
+		seedPeers(t, s, tc.kind, tc.chat, int(tc.limit)-1)
 	}
 	seedPeers(t, s, peerlist.Blacklist, peerlist.Global, 100_000)
 	now := time.Unix(200, 999)
 	lists := startLists(t, s, func() time.Time { return now })
-	for kind, limit := range limits {
-		t.Run(string(kind), func(t *testing.T) {
+	for _, tc := range limits {
+		t.Run(string(tc.kind), func(t *testing.T) {
 			ctx := t.Context()
-			contains := lists.Blacklisted
-			if kind == peerlist.Operators {
-				contains = lists.Operator
-			}
+			kind, chat, limit := tc.kind, tc.chat, tc.limit
+			contains := func(chatID, peerID int64) bool { return lists.Listed(kind, chatID, peerID) }
 			addedAt := now.Unix()
 			addPeer(t, lists, kind, chat, limit)
 			now = now.Add(time.Hour)
@@ -224,6 +225,132 @@ func TestListCapacityAndIdempotency(t *testing.T) {
 	entries, _, more := readPage(t, lists, peerlist.Blacklist, peerlist.Global, 100_000)
 	if len(entries) != 1 || entries[0].PeerID != 100_001 || more {
 		t.Errorf("global Page = %v, more=%t, want peer 100001", entries, more)
+	}
+}
+
+func TestNobodyIsOnBothTheBlacklistAndTheAllowlist(t *testing.T) {
+	const chat, otherChat = int64(-100), int64(-200)
+	for _, tc := range []struct{ from, to peerlist.Kind }{
+		{peerlist.Blacklist, peerlist.Allowlist}, {peerlist.Allowlist, peerlist.Blacklist},
+	} {
+		t.Run(string(tc.to), func(t *testing.T) {
+			dir := storetest.TempDir(t)
+			s := openStore(t, dir)
+			lists := startLists(t, s, nil)
+			for _, peerID := range []int64{1, 2} {
+				addPeer(t, lists, tc.from, chat, peerID)
+			}
+			addPeer(t, lists, tc.from, otherChat, 1)
+			addPeer(t, lists, peerlist.Operators, chat, 1)
+			addPeer(t, lists, peerlist.Blacklist, peerlist.Global, 1)
+
+			addPeer(t, lists, tc.to, chat, 1)
+			check := func(when string) {
+				t.Helper()
+				for _, want := range []struct {
+					kind         peerlist.Kind
+					chatID, peer int64
+					listed       bool
+				}{
+					{tc.to, chat, 1, true}, {tc.from, chat, 1, false}, {tc.from, chat, 2, true}, {tc.to, chat, 2, false},
+					{tc.from, otherChat, 1, true}, {peerlist.Operators, chat, 1, true}, {peerlist.Blacklist, peerlist.Global, 1, true},
+				} {
+					if got := lists.Listed(want.kind, want.chatID, want.peer); got != want.listed {
+						t.Errorf("%s: Listed(%s, %d, %d) = %t, want %t", when, want.kind, want.chatID, want.peer, got, want.listed)
+					}
+				}
+			}
+			check("after the change")
+			addPeer(t, lists, tc.to, chat, 1)
+			check("after a repetition")
+			if err := lists.Add(t.Context(), tc.to, chat, 2, func() bool { return false }); !errors.Is(err, peerlist.ErrStale) {
+				t.Errorf("stale Add = %v, want ErrStale", err)
+			}
+			check("after a stale change")
+			stopStore(t, s)
+			lists = startLists(t, openStore(t, dir), nil)
+			check("after a restart")
+		})
+	}
+}
+
+func TestAFullListTakesNobodyOffTheOther(t *testing.T) {
+	const chat = int64(-100)
+	s := openStore(t, storetest.TempDir(t))
+	seedPeers(t, s, peerlist.Allowlist, chat, 1000)
+	lists := startLists(t, s, nil)
+	addPeer(t, lists, peerlist.Blacklist, chat, 1001)
+	if err := lists.Add(t.Context(), peerlist.Allowlist, chat, 1001, nil); !errors.Is(err, peerlist.ErrFull) {
+		t.Errorf("Add to the full list = %v, want ErrFull", err)
+	}
+	if entries, _, _ := readPage(t, lists, peerlist.Blacklist, chat, 0); len(entries) != 1 || lists.Standing(chat, 1001) != peerlist.Blacklist {
+		t.Errorf("blacklist = %v, want 1001 still there", entries)
+	}
+}
+
+func TestTheGlobalBlacklistWinsOverTheAllowlist(t *testing.T) {
+	const chat = int64(-100)
+	lists := startLists(t, openStore(t, storetest.TempDir(t)), nil)
+	check := func(when string, want peerlist.Kind) {
+		t.Helper()
+		if got := lists.Standing(chat, 1); got != want {
+			t.Errorf("%s: Standing = %q, want %q", when, got, want)
+		}
+	}
+	check("on no list", "")
+	addPeer(t, lists, peerlist.Allowlist, chat, 1)
+	check("on the allowlist", peerlist.Allowlist)
+	if got := lists.Standing(-200, 1); got != "" {
+		t.Errorf("Standing in another chat = %q, want none", got)
+	}
+	addPeer(t, lists, peerlist.Blacklist, peerlist.Global, 1)
+	check("on the global blacklist too", peerlist.Blacklist)
+	if _, err := lists.Remove(t.Context(), peerlist.Blacklist, peerlist.Global, 1, nil); err != nil {
+		t.Fatal(err)
+	}
+	check("off the global blacklist", peerlist.Allowlist)
+}
+
+func TestMovingBetweenTheListsNeverShowsNeither(t *testing.T) {
+	const chat = int64(-100)
+	lists := startLists(t, openStore(t, storetest.TempDir(t)), nil)
+	addPeer(t, lists, peerlist.Allowlist, chat, 1)
+	var isDone atomic.Bool
+	var readers sync.WaitGroup
+	defer readers.Wait()
+	defer isDone.Store(true)
+	for range 2 {
+		readers.Go(func() {
+			for !isDone.Load() {
+				if lists.Standing(chat, 1) == "" {
+					t.Error("on neither list during a move")
+					return
+				}
+			}
+		})
+	}
+	for range 100 {
+		addPeer(t, lists, peerlist.Blacklist, chat, 1)
+		addPeer(t, lists, peerlist.Allowlist, chat, 1)
+	}
+}
+
+func TestTheAllowlistIsKeptForUsersAndPurgedWithTheChat(t *testing.T) {
+	const chat, otherChat = int64(-100), int64(-200)
+	lists := startLists(t, openStore(t, storetest.TempDir(t)), nil)
+	addPeer(t, lists, peerlist.Allowlist, chat, 1)
+	addPeer(t, lists, peerlist.Allowlist, otherChat, 1)
+	if err := lists.DeleteUser(t.Context(), 1); err != nil {
+		t.Fatal(err)
+	}
+	if lists.Standing(chat, 1) != peerlist.Allowlist {
+		t.Error("deleting personal data changed the allowlist of a chat")
+	}
+	if err := lists.PurgeChat(t.Context(), chat, func() bool { return true }); err != nil {
+		t.Fatal(err)
+	}
+	if entries := readAll(t, lists, peerlist.Allowlist, chat); len(entries) != 0 || lists.Standing(chat, 1) != "" || lists.Standing(otherChat, 1) != peerlist.Allowlist {
+		t.Errorf("after the purge the chat has %v, want only the other chat's entry left", entries)
 	}
 }
 
@@ -577,16 +704,32 @@ func TestUpgradeKeepsExistingLists(t *testing.T) {
 	seedPeers(t, old, peerlist.Blacklist, -5, 3)
 	seedPeers(t, old, peerlist.Operators, -5, 1)
 	stopStore(t, old)
+	old = open(peerlist.Migrations()[:2])
+	seedPeers(t, old, peerlist.Managers, -5, 4)
+	seedPeers(t, old, peerlist.Admins, -5, 5)
+	stopStore(t, old)
 
 	s := open(peerlist.Migrations())
 	t.Cleanup(func() { stopStore(t, s) })
 	lists := startLists(t, s, nil)
-	if global, chat, operators := lists.Count(peerlist.Blacklist, peerlist.Global), lists.Count(peerlist.Blacklist, -5), lists.Count(peerlist.Operators, -5); global != 2 || chat != 3 || operators != 1 {
-		t.Errorf("lists after the upgrade = %d global, %d blacklist, %d operators; want 2, 3, 1", global, chat, operators)
+	if count := lists.Count(peerlist.Blacklist, peerlist.Global); count != 2 {
+		t.Errorf("the global blacklist has %d entries after the upgrade, want 2", count)
+	}
+	for kind, want := range map[peerlist.Kind]int{
+		peerlist.Blacklist: 3, peerlist.Allowlist: 0, peerlist.Operators: 1, peerlist.Managers: 4, peerlist.Admins: 5,
+	} {
+		if count := lists.Count(kind, -5); count != want {
+			t.Errorf("%s has %d entries after the upgrade, want %d", kind, count, want)
+		}
+	}
+	var indexes int
+	if err := s.Read().QueryRowContext(t.Context(), `SELECT count(*) FROM sqlite_schema WHERE name = 'peer_lists_admins'`).Scan(&indexes); err != nil || indexes != 1 {
+		t.Errorf("found %d indexes on administrators, %v; want one", indexes, err)
 	}
 	if entries := readAll(t, lists, peerlist.Blacklist, -5); entries[0].AddedAt.Unix() != 123 {
 		t.Errorf("added at %v, want the stored time", entries[0].AddedAt)
 	}
+	addPeer(t, lists, peerlist.Allowlist, -5, 9)
 	addPeer(t, lists, peerlist.Managers, -5, 9)
 	if got := lists.ChatsListing(peerlist.Managers, 9); !slices.Equal(got, []int64{-5}) {
 		t.Errorf("chats listing 9 = %v, want [-5]", got)

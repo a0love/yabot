@@ -21,7 +21,7 @@ import (
 )
 
 func TestChatListRouteAuthorization(t *testing.T) {
-	for _, list := range []string{"blacklist", "operators"} {
+	for _, list := range []string{"blacklist", "allowlist", "operators"} {
 		for _, method := range []string{http.MethodGet, http.MethodPut, http.MethodDelete} {
 			t.Run(list+"/"+method, func(t *testing.T) {
 				f := newReadFixture(t, nil)
@@ -57,7 +57,7 @@ func TestChatListRouteAuthorization(t *testing.T) {
 }
 
 func TestChatListParameters(t *testing.T) {
-	for _, list := range []string{"blacklist", "operators"} {
+	for _, list := range []string{"blacklist", "allowlist", "operators"} {
 		for _, method := range []string{http.MethodGet, http.MethodPut, http.MethodDelete} {
 			t.Run(list+"/"+method, func(t *testing.T) {
 				f := newReadFixture(t, nil)
@@ -91,7 +91,7 @@ func TestChatListParameters(t *testing.T) {
 }
 
 func TestChatListViewRechecksOwnershipAfterReading(t *testing.T) {
-	for _, list := range []string{"blacklist", "operators"} {
+	for _, list := range []string{"blacklist", "allowlist", "operators"} {
 		t.Run(list, func(t *testing.T) {
 			read := false
 			f := newReadFixture(t, func(d *Deps) {
@@ -149,7 +149,7 @@ func TestChatListViewDoesNotRequireLiveOwnershipCheck(t *testing.T) {
 		}}
 	})
 	authorization := signedAuthorization(ownerID, "en", f.now)
-	for _, list := range []string{"blacklist", "operators"} {
+	for _, list := range []string{"blacklist", "allowlist", "operators"} {
 		path := detailPath + "/" + list
 		assertResponse(t, f.get(t, path, authorization, "en"), http.StatusOK, `{"entries":[],"next":null,"total":0}`)
 		for _, method := range []string{http.MethodPut, http.MethodDelete} {
@@ -157,7 +157,7 @@ func TestChatListViewDoesNotRequireLiveOwnershipCheck(t *testing.T) {
 			assertResponse(t, response, http.StatusServiceUnavailable, errorJSON("busy", "The server is busy. Try again later."))
 		}
 	}
-	if calls := f.telegramCalls.Load(); calls != 4 {
+	if calls := f.telegramCalls.Load(); calls != 6 {
 		t.Errorf("Telegram calls = %d, want one per Edit and none for View", calls)
 	}
 }
@@ -202,8 +202,21 @@ func TestChatListsAreIndependentAndIdempotent(t *testing.T) {
 	}
 }
 
+func TestAddingToOneListTakesThePersonOffTheOther(t *testing.T) {
+	lists := startConsoleLists(t, openConsoleTestStore(t, peerlist.Migrations()), nil)
+	f := newReadFixture(t, func(d *Deps) { d.Lists = lists })
+	authorization := signedAuthorization(ownerID, "en", f.now)
+	for _, list := range []peerlist.Kind{peerlist.Blacklist, peerlist.Allowlist, peerlist.Blacklist} {
+		assertResponse(t, f.write(t, http.MethodPut, detailPath+"/"+string(list)+"/5", "", "", authorization), http.StatusOK, `{"ok":true}`)
+		if got := lists.Standing(fixtureChatID, 5); got != list {
+			t.Errorf("after adding to the %s: Standing = %q", list, got)
+		}
+	}
+	assertResponse(t, f.get(t, detailPath+"/allowlist", authorization, "en"), http.StatusOK, `{"entries":[],"next":null,"total":0}`)
+}
+
 func TestChatListPaginationAndCapacity(t *testing.T) {
-	for kind, size := range map[peerlist.Kind]int64{peerlist.Blacklist: 100_000, peerlist.Operators: 1000} {
+	for kind, size := range map[peerlist.Kind]int64{peerlist.Blacklist: 100_000, peerlist.Allowlist: 1000, peerlist.Operators: 1000} {
 		t.Run(string(kind), func(t *testing.T) {
 			const addedAt = 123
 			db := openConsoleTestStore(t, peerlist.Migrations())

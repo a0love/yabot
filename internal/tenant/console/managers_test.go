@@ -85,7 +85,7 @@ const (
 	statusLimited = `"status":"administrator","can_restrict_members":false`
 )
 
-func TestManagersReachOnlyRecordsAndTheBlacklist(t *testing.T) {
+func TestManagersReachOnlyRecordsTheBlacklistAndTheWhitelist(t *testing.T) {
 	open := []struct{ method, path, body string }{
 		{http.MethodGet, detailPath, ""},
 		{http.MethodGet, detailPath + "/members", ""},
@@ -101,6 +101,9 @@ func TestManagersReachOnlyRecordsAndTheBlacklist(t *testing.T) {
 		{http.MethodGet, detailPath + "/blacklist", ""},
 		{http.MethodPut, detailPath + "/blacklist/5", ""},
 		{http.MethodDelete, detailPath + "/blacklist/5", ""},
+		{http.MethodGet, detailPath + "/allowlist", ""},
+		{http.MethodPut, detailPath + "/allowlist/5", ""},
+		{http.MethodDelete, detailPath + "/allowlist/5", ""},
 		{http.MethodPost, detailPath + "/applicants/5/ban", ""},
 	}
 	closed := []struct{ method, path, body string }{
@@ -181,15 +184,17 @@ func TestManagerSeesTheGroupWithoutItsSettings(t *testing.T) {
 	}
 }
 
-func TestNamesTellOnlyTheOwnerWhoIsOnAnAllowlist(t *testing.T) {
-	for _, kind := range []peerlist.Kind{peerlist.Operators, peerlist.Managers} {
+func TestNamesTellManagersOnlyWhoIsOnTheListsTheyCanRead(t *testing.T) {
+	for kind, managerSees := range map[peerlist.Kind]string{
+		peerlist.Blacklist: "Ann", peerlist.Allowlist: "Ann", peerlist.Operators: "", peerlist.Managers: "",
+	} {
 		status := statusMember
 		f, lists := newManagerFixture(t, &grantedAccess{basis: access.Listed}, &status)
 		f.console.deps.Applications = fixtureApplications{}
 		if err := lists.Add(t.Context(), kind, fixtureChatID, 5, nil); err != nil {
 			t.Fatal(err)
 		}
-		for userID, name := range map[int64]string{ownerID: "Ann", managerID: ""} {
+		for userID, name := range map[int64]string{ownerID: "Ann", managerID: managerSees} {
 			response := f.get(t, detailPath+"/names?ids=5", signedAuthorization(userID, "en", f.now), "en")
 			assertResponse(t, response, http.StatusOK, `{"names":[{"id":5,"name":"`+name+`","username":""}]}`)
 		}

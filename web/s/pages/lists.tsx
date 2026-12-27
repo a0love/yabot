@@ -22,6 +22,7 @@ type ListProps = {
   peersPath: string;
   namesPath: string;
   title: string;
+  footer?: string;
   chatID?: number;
   // Offers the group admins to choose from.
   adminsPath?: string;
@@ -41,8 +42,9 @@ export function ListsPage({ chatID, list }: { chatID: number; list: ListKind }) 
       peersPath={chatPath(chatID, "/peers")}
       namesPath={chatPath(chatID, "/names")}
       title={text[list]}
+      footer={list === "allowlist" ? text.allowlistFooter : undefined}
       chatID={chatID}
-      adminsPath={list === "blacklist" ? undefined : chatPath(chatID, "/admins")}
+      adminsPath={list === "operators" || list === "managers" ? chatPath(chatID, "/admins") : undefined}
     />
   );
 }
@@ -64,7 +66,7 @@ function appendEntries(current: PeerListPage, page: PeerListPage): PeerListPage 
   return { entries: [...current.entries, ...page.entries], next: page.next };
 }
 
-function PeerList({ path, peersPath, namesPath: namesBase, title, chatID, adminsPath }: ListProps) {
+function PeerList({ path, peersPath, namesPath: namesBase, title, footer, chatID, adminsPath }: ListProps) {
   const scope = chatID === undefined ? "global" : "group";
   const text = settingsText();
   const origin = useContext(EntryContext);
@@ -295,7 +297,7 @@ function PeerList({ path, peersPath, namesPath: namesBase, title, chatID, admins
         ? <ListSkeleton rows={firstPageRows} shown={skeletonShown} />
         : (
           <div class={skeletonShown.current ? "settings-fade-in" : undefined}>
-            <Section header={text.lists}>
+            <Section header={text.lists} footer={footer}>
               {current.entries.length === 0 && more === undefined && <Cell title={text.emptyList} />}
               {current.entries.map(entry => {
                 const name = names.names.value.get(entry.id);

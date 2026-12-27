@@ -6,7 +6,7 @@ import type { FormState } from "./patch";
 import type { RenderedSpec } from "./schema/types";
 import type { ShownChat } from "./shown";
 
-export type ListKind = "blacklist" | "operators" | "managers";
+export type ListKind = "blacklist" | "allowlist" | "operators" | "managers";
 
 // Only the top page is mounted. What must outlast the pages opened above it lives in its entry: shown is what the page last
 // showed, so that coming back shows it while it loads again.

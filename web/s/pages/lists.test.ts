@@ -224,11 +224,24 @@ it("opens the claim page when adding is refused", async () => {
 
 it.each([
   ["blacklist", ["GET /blacklist"]],
+  ["allowlist", ["GET /allowlist"]],
   ["operators", ["GET /operators", "GET /admins"]],
   ["managers", ["GET /managers", "GET /admins"]],
 ] as const)("asks for the admins only on allowlists: %s", (kind, expected) => {
   render(h(ListsPage, { chatID: 1, list: kind }));
   expect(requests.map(({ request }) => request).sort()).toEqual([...expected].sort());
+});
+
+it.each([
+  ["blacklist", false],
+  ["allowlist", true],
+] as const)("explains only the whitelist below its people: %s", async (kind, hasFooter) => {
+  const shown = () => textOf(elements(render(h(ListsPage, { chatID: 1, list: kind }))).find(node =>
+    node.type === "section" && textOf(node).startsWith(text.lists))!);
+  render(h(ListsPage, { chatID: 1, list: kind }));
+  await answer(`GET /${kind}`, 200, list(72));
+  expect(shown()).toContain(text.remove);
+  expect(shown().includes(text.allowlistFooter)).toBe(hasFooter);
 });
 
 it("searches the loaded admins", async () => {

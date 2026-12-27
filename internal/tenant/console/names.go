@@ -16,8 +16,8 @@ func (c *Console) readNames(r *http.Request, chatID int64, grant authz.Grant) (v
 	if !ok {
 		return nil, errBadRequest
 	}
-	kinds := []peerlist.Kind{peerlist.Blacklist}
-	if !grant.Manager() { // An answer would tell a manager who is on the allowlists.
+	kinds := []peerlist.Kind{peerlist.Blacklist, peerlist.Allowlist}
+	if !grant.Manager() { // An answer would tell a manager who is on the owner's lists.
 		kinds = append(kinds, peerlist.Operators, peerlist.Managers)
 	}
 	var known, unlisted []int64

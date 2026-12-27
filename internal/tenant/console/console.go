@@ -166,6 +166,7 @@ func (c *Console) Routes() []api.Route {
 		read, edit authz.Op
 	}{
 		{peerlist.Blacklist, authz.Read, authz.Moderate},
+		{peerlist.Allowlist, authz.Read, authz.Moderate},
 		{peerlist.Operators, authz.View, authz.Edit},
 		{peerlist.Managers, authz.View, authz.Edit},
 	} {

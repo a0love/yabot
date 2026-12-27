@@ -132,6 +132,8 @@ const text = {
     applicantHistory: (count: number) => `本群申请记录（${count}）`,
     thisOne: "本条",
     blacklist: "黑名单",
+    allowlist: "白名单",
+    allowlistFooter: "白名单里的人不检查广告，申请入群直接通过，不用验证。封禁会把人移出白名单。",
     operators: "命令白名单",
     managers: "管理白名单",
     managersFooter: "名单里的人不需要是管理员，但必须在群里。这个名单和命令白名单互不影响。",
@@ -297,7 +299,7 @@ const text = {
     copyTo: "Copy to",
     // British English leaves out the comma before "and", like the other texts.
     copyFooter: (titles: readonly string[]) =>
-      `Copies all ${new Intl.ListFormat("en-GB").format(titles)} settings, replacing the other group's current ones. Access, the blacklist and allowlists are not copied.`,
+      `Copies all ${new Intl.ListFormat("en-GB").format(titles)} settings, replacing the other group's current ones. Access, the blacklist, the whitelist and the allowlists are not copied.`,
     copyConfirmTitle: (name: string) => `Replace the settings of “${name}”?`,
     copyConfirmMessage: "The group's current settings will be replaced. This can't be undone.",
     copy: "Copy",
@@ -377,6 +379,8 @@ const text = {
     applicantHistory: (count: number) => `Requests in this group (${count})`,
     thisOne: "This one",
     blacklist: "Blacklist",
+    allowlist: "Whitelist",
+    allowlistFooter: "People on the whitelist are not checked for ads, and their join requests are approved without verification. Banning someone takes them off the whitelist.",
     operators: "Command allowlist",
     managers: "Access allowlist",
     managersFooter: "People on this list don't have to be admins, but they must be in the group. It is separate from the command allowlist.",

@@ -17,6 +17,7 @@ type Kind string
 
 const (
 	Blacklist Kind  = "blacklist"
+	Allowlist Kind  = "allowlist" // Shown as the whitelist. Nobody is on both this and the Blacklist of a chat.
 	Operators Kind  = "operators"
 	Managers  Kind  = "managers" // The access allowlist.
 	Admins    Kind  = "admins"   // Administrators as last reported by Telegram; see ReplaceAdmins.
@@ -66,6 +67,18 @@ var (
 type listKey struct {
 	chatID int64
 	kind   Kind
+}
+
+// opposite is the list that cannot have the same peers, or the zero key, which has none.
+func (k listKey) opposite() listKey {
+	switch k.kind {
+	case Blacklist:
+		return listKey{k.chatID, Allowlist}
+	case Allowlist:
+		return listKey{k.chatID, Blacklist}
+	default:
+		return listKey{}
+	}
 }
 
 type membership map[listKey]map[int64]struct{}
@@ -149,8 +162,23 @@ func (l *Lists) Operator(chatID, userID int64) bool {
 	return l.Listed(Operators, chatID, userID)
 }
 
-// Add checks valid inside the transaction. A nil valid skips the check.
-// valid must return promptly and must not wait for a store write.
+// Standing returns Blacklist or Allowlist, or "" for users on neither. The global blacklist wins over the chat's Allowlist.
+// Both lists are read under one lock, so that someone whom Add moves from one to the other is always on one of them.
+func (l *Lists) Standing(chatID, userID int64) Kind {
+	l.mu.RLock()
+	defer l.mu.RUnlock()
+	switch {
+	case l.members.contains(listKey{Global, Blacklist}, userID), l.members.contains(listKey{chatID, Blacklist}, userID):
+		return Blacklist
+	case l.members.contains(listKey{chatID, Allowlist}, userID):
+		return Allowlist
+	default:
+		return ""
+	}
+}
+
+// Add takes a peer that it adds to the Blacklist or the Allowlist off the other one. It checks valid inside the
+// transaction; a nil valid skips the check. valid must return promptly and must not wait for a store write.
 func (l *Lists) Add(ctx context.Context, kind Kind, chatID, peerID int64, valid func() bool) error {
 	key := listKey{chatID, kind}
 	var inserted bool
@@ -160,11 +188,16 @@ func (l *Lists) Add(ctx context.Context, kind Kind, chatID, peerID int64, valid 
 		}
 		var err error
 		inserted, err = insertPeer(tx, key, peerID, l.full(key), l.now)
+		if err != nil || !inserted {
+			return err
+		}
+		_, err = deletePeer(tx, key.opposite(), peerID)
 		return err
 	}, func() {
 		if inserted {
 			l.mu.Lock()
 			l.members.add(key, peerID)
+			l.members.remove(key.opposite(), peerID)
 			l.mu.Unlock()
 		}
 	})

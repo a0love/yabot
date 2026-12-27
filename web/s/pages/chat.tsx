@@ -175,6 +175,8 @@ export function ChatPage({ page }: { page: Extract<Page, { kind: "chat" }> }) {
         )}
         <Cell title={text.blacklist} chevron
           onClick={() => navigate({ type: "push", page: { kind: "lists", chatID, list: "blacklist" } })} />
+        <Cell title={text.allowlist} chevron
+          onClick={() => navigate({ type: "push", page: { kind: "lists", chatID, list: "allowlist" } })} />
       </Section>
       {settings && <Section header={text.groupSettings}>
         {access && settingsCell(access)}

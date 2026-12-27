@@ -246,7 +246,7 @@ it.each([
   vi.stubGlobal("fetch", vi.fn(async (path: string) => Response.json(path.endsWith("/members") ? { count: 0 }
     : path.endsWith("/settings") ? settings : { ...detail, role, ads_today: adsToday })));
   const records = () => findAll(findAll(renderChat(1), Section).find(section => section.props.header === text.recordsAndLists), Cell);
-  await vi.waitFor(() => expect(records().map(cell => cell.props.title)).toEqual([text.applications, text.adRecords, text.blacklist]));
+  await vi.waitFor(() => expect(records().map(cell => cell.props.title)).toEqual([text.applications, text.adRecords, text.blacklist, text.allowlist]));
   expect(records()[1]!.props.subtitle).toBe(subtitle);
   (records()[1]!.props.onClick as () => void)();
   expect(stack.value[2]!.page).toEqual({ kind: "ads", chatID: 1 });
@@ -274,7 +274,7 @@ it("groups the entries by what they do", async () => {
     .map(section => [section.props.header, findAll(section, Cell).map(cell => cell.props.title)]);
   await vi.waitFor(() => expect(sections()).toEqual([
     [text.groupManagement, ["guard", "commands"]],
-    [text.recordsAndLists, [text.applications, text.blacklist]],
+    [text.recordsAndLists, [text.applications, text.blacklist, text.allowlist]],
     [text.groupSettings, ["access", text.copySettings]],
     [undefined, [text.purgeChat]],
   ]));
@@ -293,15 +293,19 @@ it("shows a manager only the card and the records", async () => {
   const text = settingsText();
   respondAs(() => Response.json({ ...detail, role: "manager" }));
   await vi.waitFor(() =>
-    expect(findAll(renderChat(1), Cell).map(cell => cell.props.title)).toEqual([text.applications, text.blacklist]));
+    expect(findAll(renderChat(1), Cell).map(cell => cell.props.title)).toEqual([text.applications, text.blacklist, text.allowlist]));
   expect(counts()).toEqual(["40", "1,204", "8"]);
   resetStack([{ kind: "home" }, { kind: "chat", chatID: 1 }]);
   hooks.origin = stack.value[1]!.id;
   hooks.slots = [];
   renderChat(1);
-  await vi.waitFor(() => expect(findAll(renderChat(1), Cell)).toHaveLength(2));
-  (findAll(renderChat(1), Cell)[0]!.props.onClick as () => void)();
+  await vi.waitFor(() => expect(findAll(renderChat(1), Cell)).toHaveLength(3));
+  const [applications, , allowlist] = findAll(renderChat(1), Cell);
+  (applications!.props.onClick as () => void)();
   expect(stack.value[2]!.page).toEqual({ kind: "applications", chatID: 1, canEditSettings: false });
+  go({ type: "pop" }, stack.value[2]!.id);
+  (allowlist!.props.onClick as () => void)();
+  expect(stack.value[2]!.page).toEqual({ kind: "lists", chatID: 1, list: "allowlist" });
 });
 
 it("opens the claim page once a manager lost access", async () => {

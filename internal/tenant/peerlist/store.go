@@ -37,10 +37,23 @@ DROP TABLE peer_lists;
 ALTER TABLE peer_lists_new RENAME TO peer_lists;
 CREATE INDEX peer_lists_admins ON peer_lists (peer_id) WHERE list = 'admins';`
 
+const allowlistSQL = `CREATE TABLE peer_lists_new (
+    list TEXT NOT NULL CHECK (list IN ('blacklist', 'allowlist', 'operators', 'managers', 'admins')),
+    chat_id INTEGER NOT NULL,
+    peer_id INTEGER NOT NULL,
+    added_at INTEGER NOT NULL,
+    PRIMARY KEY (chat_id, list, peer_id)
+) WITHOUT ROWID;
+INSERT INTO peer_lists_new (list, chat_id, peer_id, added_at) SELECT list, chat_id, peer_id, added_at FROM peer_lists;
+DROP TABLE peer_lists;
+ALTER TABLE peer_lists_new RENAME TO peer_lists;
+CREATE INDEX peer_lists_admins ON peer_lists (peer_id) WHERE list = 'admins';`
+
 func Migrations() []store.Migration {
 	return []store.Migration{
 		{Component: componentName, Version: 1, SQL: schema},
 		{Component: componentName, Version: 2, SQL: managerListsSQL},
+		{Component: componentName, Version: 3, SQL: allowlistSQL},
 	}
 }
 
