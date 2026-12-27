@@ -3,9 +3,7 @@ package ads
 
 import (
 	"context"
-	"database/sql"
 	"errors"
-	"fmt"
 	"hash/maphash"
 	"io/fs"
 	"log/slog"
@@ -57,8 +55,10 @@ type Deps struct {
 	}
 	Moderation interface {
 		Ban(ctx context.Context, chatID int64, chatType models.ChatType, userID int64, valid func() bool) (moderation.Outcome, error)
+		List(ctx context.Context, kind peerlist.Kind, chatID, userID int64, valid func() bool) error
 	}
 	Lists interface {
+		Standing(chatID, userID int64) peerlist.Kind
 		Remove(ctx context.Context, kind peerlist.Kind, chatID, peerID int64, valid func() bool) (bool, error)
 	}
 	Settings *settings.Registry
@@ -81,7 +81,6 @@ type Deps struct {
 type Ads struct {
 	deps     Deps
 	settings *settings.Handle[adSettings]
-	shards   *dispatch.Local[exemptions]
 	titles   titles
 	looks    looks
 
@@ -109,7 +108,6 @@ func New(d Deps) (*Ads, error) {
 	}
 	a := &Ads{deps: d, looks: looks{running: make(chan struct{}, maxLooks), seed: maphash.MakeSeed()}}
 	a.ctx, a.cancel = context.WithCancel(context.Background())
-	a.shards = dispatch.NewLocal(d.Dispatcher, func() exemptions { return exemptions{} })
 	d.Janitor.Register("ad_records", time.Hour, func(ctx context.Context) (int, error) {
 		return janitor.Sweep(ctx, d.Store, expireRecords(d.Now))
 	})
@@ -124,7 +122,7 @@ func New(d Deps) (*Ads, error) {
 	d.Dispatcher.RegisterSpace(feature, SpaceAds)
 	d.Router.Register(dispatch.Route{
 		Name: memberRoute, Kinds: dispatch.KindChatMember.Mask(),
-		// Also while the feature is off: whoever comes back in the meantime is no longer exempt.
+		// Also while the feature is off: it may be turned on again before the next look at a profile is due.
 		Match: func(u *models.Update) bool { return joinedOrLeft(u.ChatMember) },
 		Key: func(u *models.Update) dispatch.Key {
 			return keyOf(u.ChatMember.Chat.ID, memberOf(u.ChatMember).ID)
@@ -133,7 +131,6 @@ func New(d Deps) (*Ads, error) {
 	})
 	d.Router.Register(dispatch.Route{
 		Name: messageRoute, Kinds: dispatch.KindMessage.Mask() | dispatch.KindEditedMessage.Mask(),
-		// Whether the sender is exempt is decided on the shard: they may have joined again in the same batch of updates.
 		Match: func(u *models.Update) bool {
 			m := messageIn(u)
 			return isCheckable(m) && a.settings.Get(m.Chat.ID).Enabled
@@ -153,23 +150,7 @@ func keyOf(chatID, userID int64) dispatch.Key {
 
 func (*Ads) Name() string { return feature }
 
-// Start requires a running store and dispatcher.
-func (a *Ads) Start(ctx context.Context) error {
-	if a.deps.Classifier == nil {
-		// Departures go unnoticed without the service, so these rows would stay forever.
-		if err := a.deps.Store.WriteWait(ctx, func(tx *sql.Tx) error {
-			_, err := tx.Exec(`DELETE FROM ad_exempt`)
-			return err
-		}); err != nil {
-			return fmt.Errorf("delete exempt senders: %w", err)
-		}
-		return nil
-	}
-	if err := a.restoreExemptions(ctx); err != nil {
-		return fmt.Errorf("restore exempt senders: %w", err)
-	}
-	return nil
-}
+func (*Ads) Start(context.Context) error { return nil }
 
 // Stop cancels running checks and waits until they have recorded what they did.
 func (a *Ads) Stop(ctx context.Context) error {

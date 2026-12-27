@@ -141,9 +141,10 @@ type AdLog interface {
 type AdAction string
 
 const (
-	DeleteAd    AdAction = "delete"
-	BanAdSender AdAction = "ban"     // Also deletes the message, if that is still possible.
-	DismissAd   AdAction = "dismiss" // The message was no advertisement: the sender is unblocked and no longer checked.
+	DeleteAd      AdAction = "delete"
+	BanAdSender   AdAction = "ban"     // Also deletes the message, if that is still possible.
+	DismissAd     AdAction = "dismiss" // The message was no advertisement: the sender is taken off the blacklist.
+	AllowAdSender AdAction = "allow"   // Does what DismissAd does, and puts the sender on the whitelist.
 )
 
 var (

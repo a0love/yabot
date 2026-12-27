@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/a0love/yabot/internal/platform/dispatch"
 	"github.com/a0love/yabot/internal/tenant/contract"
 	"github.com/a0love/yabot/internal/tenant/moderation"
 	"github.com/a0love/yabot/internal/tenant/peerlist"
@@ -18,7 +17,6 @@ const deletableFor = 48 * time.Hour
 func (a *Ads) HandleAd(ctx context.Context, chatID, id int64, chosen contract.AdAction, valid func() bool, handler func() int64) (
 	r contract.AdRecord, banOutcome string, err error) {
 	chat, _ := a.deps.Chats.State(chatID)
-	mark := a.deps.Erasure.Mark()
 	r, found, err := a.AdRecord(ctx, chatID, id)
 	if err != nil {
 		return r, "", err
@@ -26,7 +24,6 @@ func (a *Ads) HandleAd(ctx context.Context, chatID, id int64, chosen contract.Ad
 	if !found {
 		return r, "", contract.ErrNoAdRecord
 	}
-	k := keyOf(chatID, r.UserID)
 	isDeletable := a.deps.Now().Sub(r.SentAt) < deletableFor
 	switch chosen {
 	case contract.DeleteAd:
@@ -49,17 +46,14 @@ func (a *Ads) HandleAd(ctx context.Context, chatID, id int64, chosen contract.Ad
 		}
 		r.Member = string(memberStateOf(outcome))
 		err = a.updateRecord(ctx, id, handler, `message_state = ?, member_state = ?, dismissed = 0`, r.Message, r.Member)
-	case contract.DismissAd:
-		// Someone who could not be removed is on the blacklist too.
-		if _, err := a.deps.Lists.Remove(ctx, peerlist.Blacklist, chatID, r.UserID, valid); err != nil {
-			return r, "", err
+	case contract.DismissAd, contract.AllowAdSender:
+		// Someone who could not be removed is on the blacklist too. The whitelist takes them off it.
+		if chosen == contract.AllowAdSender {
+			err = a.deps.Moderation.List(ctx, peerlist.Allowlist, chatID, r.UserID, valid)
+		} else {
+			_, err = a.deps.Lists.Remove(ctx, peerlist.Blacklist, chatID, r.UserID, valid)
 		}
-		j := job{message: message{chatID: chatID, userID: r.UserID}, epoch: chat.MemberEpoch, mark: mark}
-		if err := a.submit(ctx, k, func(_ context.Context, sh *dispatch.Shard) {
-			if a.isCurrent(j) {
-				a.exempt(sh, k)
-			}
-		}); err != nil {
+		if err != nil {
 			return r, "", err
 		}
 		r.Member = string(memberUntouched)
@@ -67,12 +61,7 @@ func (a *Ads) HandleAd(ctx context.Context, chatID, id int64, chosen contract.Ad
 	default:
 		return r, "", fmt.Errorf("unknown ad action %q", chosen)
 	}
-	r.IsDismissed = chosen == contract.DismissAd
-	if !r.IsDismissed {
-		if submitErr := a.submit(ctx, k, func(_ context.Context, sh *dispatch.Shard) { a.endExemption(sh, k) }); err == nil {
-			err = submitErr
-		}
-	}
+	r.IsDismissed = chosen == contract.DismissAd || chosen == contract.AllowAdSender
 	return r, banOutcome, err
 }
 

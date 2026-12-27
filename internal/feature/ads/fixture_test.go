@@ -366,30 +366,72 @@ func (s *fakeTelegram) Enqueue(r sender.Request) error {
 // fakeModeration bans like the real one: only while valid holds, and with a blacklist entry unless it fails.
 type fakeModeration struct {
 	mu        sync.Mutex
-	blacklist map[string]bool // By chat and user ID.
+	blacklist map[string]bool // By chat and user ID, like the whitelist.
+	allowlist map[string]bool
 	outcome   moderation.Outcome
 	err       error
 	onBan     func() // Runs before valid is checked.
 }
 
 func (m *fakeModeration) Ban(_ context.Context, chatID int64, chatType models.ChatType, userID int64, valid func() bool) (moderation.Outcome, error) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
 	if m.onBan != nil {
 		m.onBan()
 	}
+	isValid := valid()
+	m.mu.Lock()
+	defer m.mu.Unlock()
 	switch {
 	case m.err != nil:
 		return "", m.err
 	case chatType != models.ChatTypeSupergroup:
 		return "", fmt.Errorf("chat type %q", chatType)
-	case !valid():
+	case !isValid:
 		return "", peerlist.ErrStale
 	}
 	if m.outcome != moderation.TargetAdmin {
 		m.blacklist[fmt.Sprint(chatID, " ", userID)] = true
+		delete(m.allowlist, fmt.Sprint(chatID, " ", userID))
 	}
 	return m.outcome, nil
+}
+
+func (m *fakeModeration) List(_ context.Context, kind peerlist.Kind, chatID, userID int64, valid func() bool) error {
+	switch {
+	case kind != peerlist.Allowlist:
+		return fmt.Errorf("list %q", kind)
+	case m.err != nil:
+		return m.err
+	case !valid():
+		return peerlist.ErrStale
+	}
+	m.allow(chatID, userID)
+	return nil
+}
+
+func (m *fakeModeration) allow(chatID, userID int64) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.allowlist[fmt.Sprint(chatID, " ", userID)] = true
+	delete(m.blacklist, fmt.Sprint(chatID, " ", userID))
+}
+
+func (m *fakeModeration) disallow(chatID, userID int64) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	delete(m.allowlist, fmt.Sprint(chatID, " ", userID))
+}
+
+func (m *fakeModeration) Standing(chatID, userID int64) peerlist.Kind {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	switch key := fmt.Sprint(chatID, " ", userID); {
+	case m.blacklist[key]:
+		return peerlist.Blacklist
+	case m.allowlist[key]:
+		return peerlist.Allowlist
+	default:
+		return ""
+	}
 }
 
 func (m *fakeModeration) Remove(_ context.Context, kind peerlist.Kind, chatID, peerID int64, valid func() bool) (bool, error) {
@@ -448,7 +490,7 @@ func newFixtureIn(t *testing.T, dir string, hasClassifier bool) *fixture {
 	f := &fixture{
 		t: t, gate: erasure.New(), metrics: metrics.NewSet(), log: &strings.Builder{}, classifier: &fakeClassifier{review: classifier.Yes},
 		chats: &fakeChats{chats: map[int64]chats.ChatSnapshot{}}, members: &fakeMembers{known: map[int64]authz.Member{}}, telegram: &fakeTelegram{t: t},
-		moderation: &fakeModeration{blacklist: map[string]bool{}, outcome: moderation.Removed}, janitor: fakeJanitor{}, clock: &clock{now: start}, etags: map[int64]string{},
+		moderation: &fakeModeration{blacklist: map[string]bool{}, allowlist: map[string]bool{}, outcome: moderation.Removed}, janitor: fakeJanitor{}, clock: &clock{now: start}, etags: map[int64]string{},
 	}
 	for _, id := range []int64{group, otherGroup} {
 		f.chats.chats[id] = chats.ChatSnapshot{ChatID: id, Type: models.ChatTypeSupergroup, State: chats.Active, MemberEpoch: 1}
@@ -560,15 +602,6 @@ func (f *fixture) change(chatID int64, before, after models.ChatMember) {
 
 func (f *fixture) join(chatID, userID int64)  { f.change(chatID, outside(userID), member(userID)) }
 func (f *fixture) leave(chatID, userID int64) { f.change(chatID, member(userID), outside(userID)) }
-
-// exempt does what calling a record of the sender harmless does.
-func (f *fixture) exempt(chatID, userID int64) {
-	f.t.Helper()
-	k := keyOf(chatID, userID)
-	if err := f.ads.submit(f.t.Context(), k, func(_ context.Context, sh *dispatch.Shard) { f.ads.exempt(sh, k) }); err != nil {
-		f.t.Fatal(err)
-	}
-}
 
 func (f *fixture) say(chatID, userID int64, text string) {
 	f.send(chatID, userID, models.Message{Text: text})

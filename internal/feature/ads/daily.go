@@ -66,6 +66,11 @@ func (l *looks) forgetAll(matches func(dispatch.Key) bool) {
 
 func (l *looks) hash(profile classifier.Message) uint64 { return maphash.Comparable(l.seed, profile) }
 
+// handleMember does not wait in the mailbox, where a full one would lose the change.
+func (a *Ads) handleMember(_ context.Context, _ *dispatch.Shard, u *models.Update, _ time.Time, _ dispatch.Ack) {
+	a.looks.forget(keyOf(u.ChatMember.Chat.ID, memberOf(u.ChatMember).ID))
+}
+
 // lookAtProfile judges the profile of someone whose message is normal, and like review returns all that was judged. Some
 // write nothing but greetings and advertise in their bio or channel. It looks once a day whatever they write, since members
 // send greetings too.

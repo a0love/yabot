@@ -43,6 +43,7 @@ type adDetail struct {
 	// Others are further records of the same sender, the newest first.
 	Others      []adEntry    `json:"others"`
 	Blacklisted bool         `json:"blacklisted"`
+	Allowlisted bool         `json:"allowlisted"`
 	Profile     *userProfile `json:"profile"`
 }
 
@@ -108,6 +109,7 @@ func (c *Console) readAd(r *http.Request, chatID int64, _ authz.Grant) (viewResp
 	c.reportMigration(chatID, []peerlist.NameResult{{Result: memberResult}})
 	detail.Handler, detail.Profile = <-handler, buildProfile(member, info)
 	detail.Blacklisted = c.deps.Lists.Listed(peerlist.Blacklist, chatID, record.UserID)
+	detail.Allowlisted = c.deps.Lists.Listed(peerlist.Allowlist, chatID, record.UserID)
 	return func(authz.Grant) any { return detail }, nil
 }
 

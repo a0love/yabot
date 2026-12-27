@@ -159,7 +159,8 @@ func (c *Console) Routes() []api.Route {
 			api.Route{Method: http.MethodGet, Path: "/chats/{id}/ads/{ad_id}", Handler: c.withView(authz.Read, c.readAd)},
 			api.Route{Method: http.MethodPost, Path: "/chats/{id}/ads/{ad_id}/delete", Handler: c.handleAd(contract.DeleteAd)},
 			api.Route{Method: http.MethodPost, Path: "/chats/{id}/ads/{ad_id}/ban", Handler: c.handleAd(contract.BanAdSender)},
-			api.Route{Method: http.MethodPost, Path: "/chats/{id}/ads/{ad_id}/dismiss", Handler: c.handleAd(contract.DismissAd)})
+			api.Route{Method: http.MethodPost, Path: "/chats/{id}/ads/{ad_id}/dismiss", Handler: c.handleAd(contract.DismissAd)},
+			api.Route{Method: http.MethodPost, Path: "/chats/{id}/ads/{ad_id}/allow", Handler: c.handleAd(contract.AllowAdSender)})
 	}
 	for _, list := range [...]struct {
 		kind       peerlist.Kind

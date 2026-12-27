@@ -8,6 +8,13 @@ export type ConfirmationPopup = {
   destructive?: boolean;
 };
 
+export type ChoicePopup<C extends string> = {
+  title: string;
+  message: string;
+  choices: readonly { id: C; text: string }[];
+  cancelText: string;
+};
+
 function webApp(): WebApp | undefined {
   const app = globalThis.window?.Telegram?.WebApp;
   // The official script also creates a WebApp object in standalone browsers.
@@ -95,6 +102,23 @@ export const tg = {
           { id: "confirm", type: destructive ? "destructive" : "default", text: confirmText },
         ],
       }, (id) => resolve(id === "confirm"));
+    });
+  },
+  // Returns undefined if the user cancels. Without the popup, the browser can only ask about the last choice.
+  async showChoice<C extends string>({ title, message, choices, cancelText }: ChoicePopup<C>): Promise<C | undefined> {
+    const app = supported("6.2");
+    if (!app) {
+      return globalThis.window?.confirm(`${title}\n\n${message}`) ? choices[choices.length - 1]?.id : undefined;
+    }
+    return new Promise((resolve) => {
+      app.showPopup({
+        title,
+        message,
+        buttons: [
+          ...choices.map(({ id, text }) => ({ id, type: "default" as const, text })),
+          { id: "cancel", type: "default", text: cancelText },
+        ],
+      }, (pressed) => resolve(choices.find(({ id }) => id === pressed)?.id));
     });
   },
   enableClosingConfirmation() {

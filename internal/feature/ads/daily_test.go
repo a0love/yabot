@@ -68,7 +68,7 @@ func TestProfilesOfHarmlessMessages(t *testing.T) {
 		"review fails":      {bio: "maybe money", reviewErr: errors.New("status 502"), looks: []string{"||maybe money"}, reviewed: []string{"hello|Mika Lind|maybe money"}, outcome: "error", lookups: 1},
 		"no AI service":     {bio: "maybe money", reviewErr: classifier.ErrReviewDisabled, looks: []string{"||maybe money"}, reviewed: []string{"hello|Mika Lind|maybe money"}, outcome: "error", lookups: 1},
 		"review turned off": {bio: "maybe money", configure: `{"review":false}`},
-		"exempt":            {bio: "maybe money", prepare: func(f *fixture) { f.exempt(group, newcomer) }},
+		"whitelisted":       {bio: "maybe money", prepare: func(f *fixture) { f.moderation.allow(group, newcomer) }},
 		"administrator": {bio: "maybe money", channel: shopReply, looks: []string{"||maybe money|Shop"}, outcome: "admin", lookups: 1,
 			prepare: func(f *fixture) { f.members.set(newcomer, authz.Member{Admin: true, Present: true}) }},
 		"unknown member": {bio: "maybe money", looks: []string{"||maybe money"}, outcome: "unknown_sender", lookups: 1,
@@ -500,8 +500,14 @@ func TestLooksAreForgotten(t *testing.T) {
 		event     func(*fixture)
 		forgotten bool
 	}{
-		"the sender joins":                {func(f *fixture) { f.join(group, newcomer) }, true},
-		"the sender leaves":               {func(f *fixture) { f.leave(group, newcomer) }, true},
+		"the sender joins":  {func(f *fixture) { f.join(group, newcomer) }, true},
+		"the sender leaves": {func(f *fixture) { f.leave(group, newcomer) }, true},
+		"the sender leaves while it is off": {func(f *fixture) {
+			f.configure(group, `{"enabled":false}`)
+			f.leave(group, newcomer)
+			f.settle()
+			f.configure(group, `{"enabled":true}`)
+		}, true},
 		"the sender leaves another":       {func(f *fixture) { f.leave(otherGroup, newcomer) }, false},
 		"someone else leaves":             {func(f *fixture) { f.leave(group, regular) }, false},
 		"the sender deletes their data":   {erase(newcomer), true},

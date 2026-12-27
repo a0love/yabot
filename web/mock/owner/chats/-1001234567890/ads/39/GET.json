@@ -19,6 +19,7 @@
     "handler": null,
     "others": [],
     "profile": null,
-    "blacklisted": false
+    "blacklisted": false,
+    "allowlisted": true
   }
 }

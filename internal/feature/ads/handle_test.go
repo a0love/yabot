@@ -111,7 +111,7 @@ func TestHandleBan(t *testing.T) {
 	})
 }
 
-func TestABanThatDoesNotHappenKeepsTheExemption(t *testing.T) {
+func TestABanThatDoesNotHappenKeepsTheRecord(t *testing.T) {
 	f, id := recorded(t)
 	f.handle(id, contract.DismissAd)
 	f.moderation.outcome = moderation.TargetAdmin
@@ -120,8 +120,6 @@ func TestABanThatDoesNotHappenKeepsTheExemption(t *testing.T) {
 	if _, _, err := f.ads.HandleAd(t.Context(), group, id, contract.BanAdSender, always, byAdmin); !errors.Is(err, peerlist.ErrFull) {
 		t.Errorf("HandleAd = %v, want ErrFull", err)
 	}
-	f.settle()
-	requireEqual(t, "exempt", f.rows(exemptRows), []string{fmt.Sprint(group, " ", newcomer)})
 	requireEqual(t, "record", f.rows(stateRow), []string{"kept none 1"})
 }
 
@@ -135,57 +133,55 @@ func TestHandleDismiss(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	release := f.held("one")
-	f.say(group, newcomer, "queued")
 	f.handle(records[0].ID, contract.DismissAd)
-	release()
-	f.say(group, newcomer, "later")
-	f.settle()
-	requireEqual(t, "checked", f.classifier.texts(), []string{"buy", "one"})
-	requireEqual(t, "exempt", f.rows(exemptRows), []string{fmt.Sprint(group, " ", newcomer)})
 	requireEqual(t, "blacklist", f.moderation.blacklisted(), nil)
 	requireEqual(t, "record", f.rows(stateRow), []string{"deleted none 1"})
+	if f.moderation.Standing(group, newcomer) == peerlist.Allowlist {
+		t.Error("the sender is on the whitelist")
+	}
+	f.say(group, newcomer, "later")
+	f.settle()
+	requireEqual(t, "checked", f.classifier.texts(), []string{"buy", "later"})
 
 	f.handle(records[0].ID, contract.BanAdSender)
 	requireEqual(t, "record after another decision", f.rows(stateRow), []string{"deleted banned 0"})
-	f.settle()
-	requireEqual(t, "exempt after a ban", f.rows(exemptRows), nil)
 	f.handle(records[0].ID, contract.DismissAd)
 	f.telegram.deleteReply = `{"ok":false,"error_code":400,"description":"Bad Request: message can't be deleted"}`
 	f.handle(records[0].ID, contract.DeleteAd)
 	requireEqual(t, "record after a failed deletion", f.rows(stateRow), []string{"failed none 0"})
-	f.say(group, newcomer, "checked again")
-	f.settle()
-	requireEqual(t, "exempt after a failed deletion", f.rows(exemptRows), nil)
-	requireEqual(t, "checked after a failed deletion", f.classifier.texts(), []string{"buy", "one", "checked again"})
 }
 
-func TestAnExemptionLeftInTheDatabaseEndsToo(t *testing.T) {
-	f, id := recorded(t)
-	if err := f.db.WriteWait(t.Context(), saveExemption(keyOf(group, newcomer))); err != nil { // As after a failed write.
+func TestHandleAllow(t *testing.T) {
+	f := newFixture(t)
+	f.configure(group, `{"on_ad":"ban"}`)
+	f.say(group, newcomer, "buy")
+	f.settle()
+	records, _, err := f.ads.AdRecords(t.Context(), group, contract.AdQuery{Limit: 1})
+	if err != nil {
 		t.Fatal(err)
 	}
-	f.handle(id, contract.DeleteAd)
-	f.settle()
-	requireEqual(t, "exempt", f.rows(exemptRows), nil)
-}
+	f.moderation.err = peerlist.ErrFull
+	if _, _, err := f.ads.HandleAd(t.Context(), group, records[0].ID, contract.AllowAdSender, always, byAdmin); !errors.Is(err, peerlist.ErrFull) {
+		t.Errorf("HandleAd = %v, want ErrFull", err)
+	}
+	requireEqual(t, "record with a full whitelist", f.rows(stateRow), []string{"deleted banned 0"})
+	requireEqual(t, "blacklist with a full whitelist", f.moderation.blacklisted(), []string{fmt.Sprint(group, " ", newcomer)})
 
-func TestDismissingDoesNotBringBackDeletedData(t *testing.T) {
-	f, id := recorded(t)
-	erase := func() bool {
-		end := f.gate.Begin(newcomer)
-		defer end()
-		if err := f.ads.DeleteUser(t.Context(), newcomer); err != nil {
-			t.Error(err)
-		}
-		return true
+	f.moderation.err = nil
+	f.handle(records[0].ID, contract.AllowAdSender)
+	if f.moderation.Standing(group, newcomer) != peerlist.Allowlist {
+		t.Error("the sender is not on the whitelist")
 	}
-	if _, _, err := f.ads.HandleAd(t.Context(), group, id, contract.DismissAd, erase, byAdmin); err != nil {
-		t.Fatal(err)
-	}
+	requireEqual(t, "record", f.rows(stateRow), []string{"deleted none 1"})
+	requireEqual(t, "blacklist", f.moderation.blacklisted(), nil)
+	f.say(group, newcomer, "later")
 	f.settle()
-	requireEqual(t, "exempt", f.rows(exemptRows), nil)
-	requireEqual(t, "records", f.rows(stateRow), nil)
+	requireEqual(t, "checked", f.classifier.texts(), []string{"buy"})
+
+	f.handle(records[0].ID, contract.DeleteAd)
+	if f.moderation.Standing(group, newcomer) != peerlist.Allowlist {
+		t.Error("deleting a message took the sender off the whitelist")
+	}
 }
 
 func TestHandlingIsRecordedAfterTheRequestIsCanceled(t *testing.T) {
@@ -237,12 +233,11 @@ func TestTheHandlerIsAskedForWhenTheRecordIsWritten(t *testing.T) {
 	close(release)
 	f.settle()
 	requireEqual(t, "record", f.rows(`SELECT message_state || ' ' || handled_by FROM ad_records`), []string{"deleted 0"})
-	requireEqual(t, "exempt", f.rows(exemptRows), nil)
 }
 
 func TestHandleChecksTheChatAndTheCaller(t *testing.T) {
 	f, id := recorded(t)
-	for _, action := range []contract.AdAction{contract.DeleteAd, contract.BanAdSender, contract.DismissAd} {
+	for _, action := range []contract.AdAction{contract.DeleteAd, contract.BanAdSender, contract.DismissAd, contract.AllowAdSender} {
 		if _, _, err := f.ads.HandleAd(t.Context(), otherGroup, id, action, always, byAdmin); !errors.Is(err, contract.ErrNoAdRecord) {
 			t.Errorf("%s from another chat = %v, want ErrNoAdRecord", action, err)
 		}
@@ -253,6 +248,9 @@ func TestHandleChecksTheChatAndTheCaller(t *testing.T) {
 	requireEqual(t, "record", f.rows(stateRow), []string{"kept none 0"})
 	requireEqual(t, "deleted", f.telegram.deleted, nil)
 	requireEqual(t, "blacklist", f.moderation.blacklisted(), nil)
+	if f.moderation.Standing(group, newcomer) == peerlist.Allowlist {
+		t.Error("the sender is on the whitelist")
+	}
 }
 
 func TestHandlersWhoDeleteTheirDataAreForgotten(t *testing.T) {

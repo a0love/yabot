@@ -211,8 +211,16 @@ func TestAdErrors(t *testing.T) {
 }
 
 func TestAdDetail(t *testing.T) {
+	for list, listed := range map[peerlist.Kind]string{
+		peerlist.Blacklist: `"blacklisted":true,"allowlisted":false`, peerlist.Allowlist: `"blacklisted":false,"allowlisted":true`,
+	} {
+		t.Run(string(list), func(t *testing.T) { testAdDetail(t, list, listed) })
+	}
+}
+
+func testAdDetail(t *testing.T, list peerlist.Kind, listed string) {
 	lists := startConsoleLists(t, openConsoleTestStore(t, peerlist.Migrations()), nil)
-	if err := lists.Add(t.Context(), peerlist.Blacklist, fixtureChatID, 5, func() bool { return true }); err != nil {
+	if err := lists.Add(t.Context(), list, fixtureChatID, 5, func() bool { return true }); err != nil {
 		t.Fatal(err)
 	}
 	f := newConsoleFixture(t, fixtureOptions{transport: applicantTransport(t, applicantMember, memberReply{http.StatusBadRequest,
@@ -223,7 +231,7 @@ func TestAdDetail(t *testing.T) {
 	response := f.get(t, adsPath+"/12", signedAuthorization(ownerID, "en", f.now), "en")
 	assertResponse(t, response, http.StatusOK, `{"record":`+firstAdJSON+`,"handler":null,"others":[{"id":11,"user_id":5,"content":"text","text":"maybe",
 		"kind":"unsure","part":"text","source":"model","message":"kept","member":"none","dismissed":false,"sent_at":1699999000000}],
-		"blacklisted":true,"profile":{
+		`+listed+`,"profile":{
 		"first_name":"Ann","last_name":"Lee","usernames":["ann"],"is_premium":true,"language":"zh-hans","status":"restricted","until":1800003600000}}`)
 	if logs := f.logs.String(); strings.Contains(logs, "Ann") || strings.Contains(logs, "buy") {
 		t.Errorf("logs contain the record or the profile: %s", logs)
@@ -315,7 +323,8 @@ func TestHandlerOfAnAd(t *testing.T) {
 }
 
 func TestHandleAd(t *testing.T) {
-	for action, outcome := range map[contract.AdAction]string{contract.DeleteAd: "", contract.BanAdSender: `,"outcome":"removed"`, contract.DismissAd: ""} {
+	for action, outcome := range map[contract.AdAction]string{contract.DeleteAd: "", contract.BanAdSender: `,"outcome":"removed"`,
+		contract.DismissAd: "", contract.AllowAdSender: ""} {
 		t.Run(string(action), func(t *testing.T) {
 			var handled []contract.AdAction
 			f := newReadFixture(t, func(d *Deps) { d.Ads = fixtureAds{records: sampleAds, handled: &handled} })
@@ -385,19 +394,20 @@ func TestHandleAdContinuesAfterThePageCloses(t *testing.T) {
 
 func TestHandleAdErrors(t *testing.T) {
 	for _, tc := range []struct {
-		name, id string
-		err      error
-		status   int
-		code     string
+		name, path string
+		err        error
+		status     int
+		code       string
 	}{
-		{"no such record", "13", nil, http.StatusNotFound, "not_found"},
-		{"invalid ID", "x", nil, http.StatusBadRequest, "bad_request"},
-		{"too old", "12", contract.ErrAdTooOld, http.StatusConflict, "conflict"},
-		{"blacklist is full", "12", peerlist.ErrFull, http.StatusConflict, "limit_reached"},
+		{"no such record", "/13/ban", nil, http.StatusNotFound, "not_found"},
+		{"invalid ID", "/x/ban", nil, http.StatusBadRequest, "bad_request"},
+		{"too old", "/12/delete", contract.ErrAdTooOld, http.StatusConflict, "conflict"},
+		{"blacklist is full", "/12/ban", peerlist.ErrFull, http.StatusConflict, "limit_reached"},
+		{"whitelist is full", "/12/allow", peerlist.ErrFull, http.StatusConflict, "limit_reached"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newReadFixture(t, func(d *Deps) { d.Ads = fixtureAds{records: sampleAds, err: tc.err} })
-			response := f.write(t, http.MethodPost, adsPath+"/"+tc.id+"/ban", "", "", signedAuthorization(ownerID, "en", f.now))
+			response := f.write(t, http.MethodPost, adsPath+tc.path, "", "", signedAuthorization(ownerID, "en", f.now))
 			if response.Code != tc.status || !strings.Contains(response.Body.String(), `"`+tc.code+`"`) {
 				t.Errorf("response = %d %s, want %d %s", response.Code, response.Body, tc.status, tc.code)
 			}

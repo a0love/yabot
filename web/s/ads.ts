@@ -37,6 +37,7 @@ export type AdDetail = {
   others: readonly AdRecord[];
   profile: UserProfile | null;
   blacklisted: boolean;
+  allowlisted: boolean;
 };
 
 export type AdFilter = "all" | AdRecord["kind"];

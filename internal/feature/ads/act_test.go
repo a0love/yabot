@@ -89,10 +89,15 @@ func TestActionsFollowTheCurrentSettings(t *testing.T) {
 		during func(*fixture)
 		want   []string
 	}{
-		"nothing changes":     {func(*fixture) {}, []string{"ad deleted banned"}},
-		"only delete now":     {func(f *fixture) { f.configure(group, `{"on_ad":"delete"}`) }, []string{"ad deleted none"}},
-		"only record now":     {func(f *fixture) { f.configure(group, `{"on_ad":"record"}`) }, []string{"ad kept none"}},
-		"turned off now":      {func(f *fixture) { f.configure(group, `{"enabled":false}`) }, []string{"ad kept none"}},
+		"nothing changes":               {func(*fixture) {}, []string{"ad deleted banned"}},
+		"only delete now":               {func(f *fixture) { f.configure(group, `{"on_ad":"delete"}`) }, []string{"ad deleted none"}},
+		"only record now":               {func(f *fixture) { f.configure(group, `{"on_ad":"record"}`) }, []string{"ad kept none"}},
+		"turned off now":                {func(f *fixture) { f.configure(group, `{"enabled":false}`) }, []string{"ad kept none"}},
+		"the sender is whitelisted now": {func(f *fixture) { f.moderation.allow(group, newcomer) }, nil},
+		"only deletions, and whitelisted now": {func(f *fixture) {
+			f.configure(group, `{"on_ad":"delete"}`)
+			f.moderation.allow(group, newcomer)
+		}, nil},
 		"the bot was removed": {func(f *fixture) { f.chats.set(group, func(c *chats.ChatSnapshot) { c.State = chats.Removed }) }, nil},
 		"the bot came back":   {func(f *fixture) { f.chats.set(group, func(c *chats.ChatSnapshot) { c.MemberEpoch++ }) }, nil},
 	} {
@@ -112,14 +117,21 @@ func TestActionsFollowTheCurrentSettings(t *testing.T) {
 	}
 }
 
-func TestNobodyIsBannedOnceTheBotIsRemoved(t *testing.T) {
-	f := newFixture(t)
-	f.moderation.onBan = func() { f.chats.set(group, func(c *chats.ChatSnapshot) { c.State = chats.Removed }) }
-	f.configure(group, `{"on_ad":"ban"}`)
-	f.say(group, newcomer, "buy")
-	f.settle()
-	requireEqual(t, "blacklist", f.moderation.blacklisted(), nil)
-	requireEqual(t, "records", f.rows(handledRows), nil)
+func TestChangesDuringTheBanPreventIt(t *testing.T) {
+	for name, change := range map[string]func(*fixture){
+		"the bot is removed":        func(f *fixture) { f.chats.set(group, func(c *chats.ChatSnapshot) { c.State = chats.Removed }) },
+		"the sender is whitelisted": func(f *fixture) { f.moderation.allow(group, newcomer) },
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newFixture(t)
+			f.moderation.onBan = func() { change(f) }
+			f.configure(group, `{"on_ad":"ban"}`)
+			f.say(group, newcomer, "buy")
+			f.settle()
+			requireEqual(t, "blacklist", f.moderation.blacklisted(), nil)
+			requireEqual(t, "records", f.rows(handledRows), nil)
+		})
+	}
 }
 
 func TestAdministratorsAreNotPunished(t *testing.T) {

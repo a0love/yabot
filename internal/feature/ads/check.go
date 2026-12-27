@@ -56,9 +56,6 @@ type job struct {
 func (a *Ads) handleMessage(_ context.Context, sh *dispatch.Shard, u *models.Update, _ time.Time, _ dispatch.Ack) {
 	m := messageIn(u)
 	k := keyOf(m.Chat.ID, m.From.ID)
-	if a.isExempt(sh, k) {
-		return
-	}
 	chat, _ := a.deps.Chats.State(k.A)
 	j := job{message: messageOf(m), epoch: chat.MemberEpoch, mark: a.deps.Erasure.Mark()}
 	item := dispatch.Item{
@@ -74,7 +71,7 @@ func (a *Ads) handleMessage(_ context.Context, sh *dispatch.Shard, u *models.Upd
 func (a *Ads) start(sh *dispatch.Shard, k dispatch.Key, j job) {
 	cfg := a.settings.Get(k.A)
 	// Things may have changed while the message waited behind earlier ones of the same member.
-	if !cfg.Enabled || a.isExempt(sh, k) {
+	if !cfg.Enabled || a.deps.Lists.Standing(k.A, k.B) == peerlist.Allowlist {
 		return
 	}
 	if !a.begin() {
@@ -211,7 +208,8 @@ func (a *Ads) review(ctx context.Context, j job, m classifier.Message, needsProf
 
 func (a *Ads) askAI(ctx context.Context, j job, m classifier.Message) (classifier.Result, bool) {
 	result, err := a.deps.Classifier.Review(ctx, m, func() bool {
-		// The sender may have deleted their data, or the owner may have turned reviews off, during the wait.
+		// The sender may have deleted their data or been put on the whitelist, or the owner may have turned reviews off,
+		// during the wait.
 		now := a.settings.Get(j.chatID)
 		return now.Enabled && now.Review && a.isCurrent(j)
 	})
@@ -302,10 +300,12 @@ func (a *Ads) isCurrent(j job) bool {
 	return ok && a.deps.Erasure.Clean(j.userID, j.mark)
 }
 
-// chatOf returns false when the bot has left the group since the message arrived.
+// chatOf returns false when nothing more may be done about the message: the bot has left the group since it arrived, or the
+// sender is on the whitelist by now, which a ban would take them off.
 func (a *Ads) chatOf(j job) (chats.ChatSnapshot, bool) {
 	chat, ok := a.deps.Chats.State(j.chatID)
-	return chat, ok && (chat.State == chats.Active || chat.State == chats.Degraded) && chat.MemberEpoch == j.epoch
+	return chat, ok && (chat.State == chats.Active || chat.State == chats.Degraded) && chat.MemberEpoch == j.epoch &&
+		a.deps.Lists.Standing(j.chatID, j.userID) != peerlist.Allowlist
 }
 
 // failed must not log the message or the sender.

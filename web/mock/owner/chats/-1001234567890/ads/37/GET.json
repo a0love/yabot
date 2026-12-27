@@ -25,6 +25,7 @@
       "first_name": "小鹿引流（主页有方法）",
       "status": "kicked"
     },
-    "blacklisted": true
+    "blacklisted": true,
+    "allowlisted": false
   }
 }

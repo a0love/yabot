@@ -308,6 +308,7 @@ it("does not let a refresh that was running bring back the state before the next
     expect(requests).toHaveLength(3);
   }, 3000);
   renderSheet().click();
+  await settled();
   requests[3]!.answer(200, { ok: true });
   await settled();
   requests[2]!.answer(200, { ...detail, blacklisted: true });

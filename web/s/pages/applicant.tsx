@@ -1,4 +1,5 @@
 import { language } from "../../shared/lang";
+import { tg } from "../../shared/tg";
 import { banFailed, blacklistAction, currentApplication, fullName } from "../applicant";
 import type { ApplicantDetail, BanOutcome } from "../applicant";
 import { modeText, reasonText, statusLabel } from "../applications";
@@ -43,23 +44,23 @@ export function ApplicantSheet({ chatID, canEditSettings, entry, listName, onClo
   const shown = (current >= 0 && data?.applications[current]) || entry;
   const reason = reasonText(shown, lang);
 
-  const ban = () => act<{ outcome: BanOutcome }>({
-    popup: {
-      title: fitPopupTitle(text.banTitle, name || String(entry.id)), message: text.banMessage, confirmText: text.ban, cancelText: text.cancel,
-      destructive: true,
-    },
+  const ban = () => act<{ outcome: BanOutcome }>(async () => await tg.showPopup({
+    title: fitPopupTitle(text.banTitle, name || String(entry.id)), message: text.banMessage, confirmText: text.ban, cancelText: text.cancel,
+    destructive: true,
+  }) && {
     method: "POST",
     path: `/applicants/${entry.id}/ban`,
+    fullMessage: text.blacklistFull,
     done: ({ outcome }) => ({
       notice: { message: text.banOutcomes[outcome], isFailure: banFailed(outcome) },
       change: outcome === "target_admin" ? undefined : { blacklisted: true },
     }),
   });
-  const unban = () => act({
+  const unban = () => act(async () => ({
     method: "DELETE",
     path: `/blacklist/${entry.id}`,
     done: () => ({ notice: { message: text.unbanned, isFailure: false }, change: { blacklisted: false } }),
-  });
+  }));
   const actions = action === "ban" ? [{ label: text.ban, danger: true, onClick: ban }]
     : action === "remove" ? [{ label: text.unban, onClick: unban }]
       : [];

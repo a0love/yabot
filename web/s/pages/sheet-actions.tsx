@@ -1,10 +1,7 @@
 import { useSignal } from "@preact/signals";
 import { useEffect, useRef, useState } from "preact/hooks";
-import { tg } from "../../shared/tg";
-import type { ConfirmationPopup } from "../../shared/tg";
 import { errorKind } from "../errors";
 import { call, chatPath, useNavigate } from "../store";
-import { settingsText } from "../text";
 import type { useDetail } from "./person-sheet";
 
 // A ban declines a running verification in the background, which usually takes less than this.
@@ -13,16 +10,17 @@ const refreshDelayMs = 1000;
 export type Notice = { message: string; isFailure: boolean };
 
 type Request<T, R> = {
-  popup?: ConfirmationPopup;
   method: "POST" | "DELETE";
   path: string;
+  // What to say if the list that it adds to is full.
+  fullMessage?: string;
   // What to say about the answer, and what it changed in the details, if anything.
   done: (answer: R) => { notice: Notice; change?: Partial<T> };
 };
 
-// Runs the changes of a sheet one at a time. onChanged is called once the sheet is closed, if there was a change.
+// Runs the changes of a sheet one at a time. The popup belongs in ask, which returns nothing if the user cancels.
+// onChanged is called once the sheet is closed, if there was a change.
 export function useSheetActions<T>(chatID: number, { setDetail, refresh, abort }: ReturnType<typeof useDetail<T>>, onChanged: () => void) {
-  const text = settingsText();
   const [notice, setNotice] = useState<Notice>();
   const navigate = useNavigate();
   const acting = useSignal(false);
@@ -38,15 +36,17 @@ export function useSheetActions<T>(chatID: number, { setDetail, refresh, abort }
     }
   }, []);
 
-  async function act<R>({ popup, method, path, done }: Request<T, R>) {
+  async function act<R>(ask: () => Promise<Request<T, R> | false | undefined>) {
     if (acting.value) {
       return;
     }
     acting.value = true;
     try {
-      if (popup && !(await tg.showPopup(popup)) || closed.current) {
+      const request = await ask();
+      if (!request || closed.current) {
         return;
       }
+      const { method, path, fullMessage, done } = request;
       setNotice(undefined);
       // A refresh still running would bring back the state before this change.
       clearTimeout(refreshTimer.current);
@@ -64,7 +64,7 @@ export function useSheetActions<T>(chatID: number, { setDetail, refresh, abort }
         if (errorKind(result) === "forbidden") {
           navigate({ type: "claim", chatID });
         } else {
-          setNotice({ message: result.code === "limit_reached" ? text.blacklistFull : result.message, isFailure: true });
+          setNotice({ message: result.code === "limit_reached" && fullMessage || result.message, isFailure: true });
         }
         return;
       }

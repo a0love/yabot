@@ -21,6 +21,7 @@
       "first_name": "示例用户甲",
       "status": "left"
     },
-    "blacklisted": false
+    "blacklisted": false,
+    "allowlisted": false
   }
 }

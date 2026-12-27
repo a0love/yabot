@@ -31,8 +31,6 @@ func requireEqual(t *testing.T, what string, got, want []string) {
 	}
 }
 
-const exemptRows = `SELECT chat_id || ' ' || user_id FROM ad_exempt ORDER BY chat_id, user_id`
-
 func TestEveryMessageIsChecked(t *testing.T) {
 	f := newFixture(t)
 	f.classifier.review = classifier.Unsure
@@ -323,86 +321,77 @@ func (f *fixture) heldAt(point *checkpoint, text string, sender int64) (release 
 
 func TestMembershipIsNotHeldUpByAFullMailbox(t *testing.T) {
 	f := newFixture(t)
+	f.greet(group, newcomer)
 	release := f.held("one")
 	for range 30 {
 		f.say(group, newcomer, "buy")
 	}
 	f.barrier()
-	f.exempt(group, newcomer)
 	f.leave(group, newcomer)
 	release()
 	f.settle()
-	requireEqual(t, "exempt", f.rows(exemptRows), nil)
-	f.say(group, newcomer, "after")
-	f.settle()
-	if texts := f.classifier.texts(); texts[len(texts)-1] != "after" {
-		t.Errorf("the sender is still exempt after the departure: %q", texts)
-	}
+	requireEqual(t, "profiles checked", f.classifier.looks, []string{"||see my channel", "||see my channel"})
 	if dropped := f.counter(`yabot_ads_dropped_total{reason="sender_busy"}`); dropped != 14 {
 		t.Errorf("%d messages dropped, want 14", dropped)
 	}
 }
 
-func TestExemptMessagesStayExempt(t *testing.T) {
+func TestNothingFromWhitelistedSendersIsChecked(t *testing.T) {
+	f := newFixture(t)
+	f.configure(otherGroup, `{"enabled":true}`)
+	f.telegram.titles = map[string]string{"deals": "buy"}
+	f.moderation.allow(group, newcomer)
+	f.say(group, newcomer, "buy")
+	f.edit(group, user(newcomer), 900, "buy more")
+	f.send(group, newcomer, models.Message{Sticker: &models.Sticker{SetName: "deals"}})
+	f.send(group, newcomer, models.Message{Contact: &models.Contact{FirstName: "buy"}})
+	f.leave(group, newcomer)
+	f.join(group, newcomer)
+	f.say(group, newcomer, "buy after coming back")
+	f.settle()
+	requireEqual(t, "checked", f.classifier.texts(), nil)
+	if len(f.telegram.asked) != 0 || f.telegram.looked != 0 {
+		t.Errorf("asked for sticker sets %q and looked up %d profiles, want neither", f.telegram.asked, f.telegram.looked)
+	}
+
+	f.say(otherGroup, newcomer, "other group")
+	f.settle()
+	f.say(group, regular, "other sender")
+	f.settle()
+	f.moderation.disallow(group, newcomer)
+	f.say(group, newcomer, "taken off")
+	f.settle()
+	requireEqual(t, "checked", f.classifier.texts(), []string{"other group", "other sender", "taken off"})
+}
+
+func TestTheWhitelistCountsWhenTheTurnComes(t *testing.T) {
 	f := newFixture(t)
 	release := f.held("one")
-	f.exempt(group, newcomer)
-	f.say(group, newcomer, "buy while exempt")
+	f.say(group, newcomer, "waiting")
 	f.barrier()
-	f.leave(group, newcomer)
+	f.moderation.allow(group, newcomer)
 	release()
 	f.settle()
 	requireEqual(t, "checked", f.classifier.texts(), []string{"one"})
 }
 
-func TestLeavingOneGroupKeepsTheOthers(t *testing.T) {
-	f := newFixture(t)
-	f.exempt(group, newcomer)
-	f.exempt(otherGroup, newcomer)
-	f.leave(group, newcomer)
-	f.settle()
-	requireEqual(t, "exempt", f.rows(exemptRows), []string{fmt.Sprint(otherGroup, " ", newcomer)})
-}
-
-func TestMembershipCountsWhileTurnedOff(t *testing.T) {
-	f := newFixture(t)
-	f.exempt(group, newcomer)
-	f.say(group, newcomer, "one")
-	f.settle()
-	f.configure(group, `{"enabled":false}`)
-	f.leave(group, newcomer)
-	f.join(group, newcomer)
-	f.settle()
-	f.configure(group, `{"enabled":true}`)
-	f.say(group, newcomer, "two")
-	f.settle()
-	requireEqual(t, "checked", f.classifier.texts(), []string{"two"})
-}
-
-func TestRestart(t *testing.T) {
+func TestRecordsWithoutAClassifierService(t *testing.T) {
 	dir := storetest.TempDir(t)
 	start := func(name string, hasClassifier bool, run func(*fixture)) {
 		t.Run(name, func(t *testing.T) { run(newFixtureIn(t, dir, hasClassifier)) })
 	}
 	start("before", true, func(f *fixture) {
-		f.exempt(group, newcomer)
+		f.say(group, newcomer, "buy")
 		f.say(group, regular, "buy")
 		f.settle()
 	})
-	start("after", true, func(f *fixture) {
-		f.say(group, newcomer, "exempt")
-		f.say(group, regular, "not exempt")
-		f.settle()
-		requireEqual(f.t, "checked", f.classifier.texts(), []string{"not exempt"})
-	})
-	start("without a classifier service", false, func(f *fixture) {
+	start("without the service", false, func(f *fixture) {
 		if _, shown := f.ads.Summary(f.t.Context(), group, "en"); shown {
 			f.t.Error("a summary is shown without a classifier service")
 		}
 		if kinds := f.router.AllowedUpdates(); len(kinds) != 0 {
 			f.t.Errorf("subscribed to %q without a classifier service", kinds)
 		}
-		requireEqual(f.t, "exempt", f.rows(exemptRows), nil)
 		if err := f.ads.DeleteUser(f.t.Context(), newcomer); err != nil {
 			f.t.Error(err)
 		}
@@ -736,7 +725,7 @@ func TestUpgradeKeepsRecords(t *testing.T) {
 		t.Fatal(err)
 	}
 	upgrade(4)
-	if err := exec(db, `UPDATE ad_records SET edited_at = 11 WHERE id = 9`); err != nil {
+	if err := exec(db, `UPDATE ad_records SET edited_at = 11 WHERE id = 9; INSERT INTO ad_exempt VALUES (-5, 6)`); err != nil {
 		t.Fatal(err)
 	}
 	upgrade(len(Migrations()))
@@ -745,6 +734,7 @@ func TestUpgradeKeepsRecords(t *testing.T) {
 		message_state, member_state, dismissed, handled_by, part, bio, edited_at, channel, content) FROM ad_records ORDER BY id`), []string{
 		"1|1|2|1|3|||buy|ad|model|kept|none|0|0|text||0||text", "9|-5|6|7|8|Mika|mika|maybe|unsure|review|failed|banned|1|10|bio|about me|11||text",
 	})
+	requireEqual(t, "tables", f.rows(`SELECT name FROM sqlite_schema WHERE type = 'table' AND name LIKE 'ad\_%' ESCAPE '\'`), []string{"ad_records"})
 	requireEqual(t, "columns and indexes", f.rows(schema), append(before, "16 edited_at INTEGER 1 0 0", "17 channel TEXT 1 '' 0",
 		"18 content TEXT 1 'text' 0"))
 	if err := exec(db, fmt.Sprintf(insert, "", 2, "")); err != nil {
@@ -758,27 +748,6 @@ func TestUpgradeKeepsRecords(t *testing.T) {
 	if err := exec(db, fmt.Sprintf(insert, ", content", 3, ", 'photo'")); err == nil {
 		t.Error("an unknown content was stored")
 	}
-}
-
-func TestUpgradeExemptsOnlyDismissedSenders(t *testing.T) {
-	dir := storetest.TempDir(t)
-	log := slog.New(slog.DiscardHandler)
-	old := openStore(t, dir, log, Migrations()[:2])
-	if err := old.WriteWait(t.Context(), func(tx *sql.Tx) error {
-		_, err := tx.Exec(`INSERT INTO ad_passed VALUES (1, 10), (1, 11), (1, 12), (2, 10);
-			INSERT INTO ad_records (chat_id, user_id, message_id, sent_at, name, username, text, kind, source, message_state, member_state, dismissed)
-			VALUES (1, 10, 1, 3, '', '', 'buy', 'ad', 'model', 'kept', 'none', 1), (1, 10, 2, 3, '', '', 'buy', 'ad', 'model', 'kept', 'none', 1),
-				(1, 11, 3, 3, '', '', 'buy', 'ad', 'model', 'kept', 'none', 0), (1, 13, 4, 3, '', '', 'buy', 'ad', 'model', 'kept', 'none', 1)`)
-		return err
-	}); err != nil {
-		t.Fatal(err)
-	}
-	if err := old.Stop(t.Context()); err != nil {
-		t.Fatal(err)
-	}
-	f := &fixture{t: t, db: openStore(t, dir, log, Migrations())}
-	requireEqual(t, "exempt", f.rows(exemptRows), []string{"1 10"})
-	requireEqual(t, "bios", f.rows(`SELECT DISTINCT bio FROM ad_records`), []string{""})
 }
 
 func TestNothingIsStoredAfterDeletion(t *testing.T) {
@@ -801,6 +770,7 @@ func TestNothingIsStoredAfterDeletion(t *testing.T) {
 			}
 			end()
 		}, false},
+		"the sender is whitelisted": {func(f *fixture) { f.moderation.allow(group, newcomer) }, false},
 		"the bot loses a right": {func(f *fixture) {
 			f.chats.set(group, func(c *chats.ChatSnapshot) { c.State = chats.Degraded })
 		}, true},
@@ -862,15 +832,12 @@ func TestDeletedUsersStartOver(t *testing.T) {
 	for _, id := range []int64{newcomer, regular} {
 		f.say(group, id, "buy")
 		f.settle()
-		f.exempt(group, id)
 	}
 	if err := f.ads.DeleteUser(t.Context(), newcomer); err != nil {
 		t.Fatal(err)
 	}
 	requireEqual(t, "records", f.records(), []string{"7002 ad model kept none buy"})
-	requireEqual(t, "exempt", f.rows(exemptRows), []string{fmt.Sprint(group, " ", regular)})
 	f.say(group, newcomer, "buy again")
-	f.say(group, regular, "buy again")
 	f.settle()
 	requireEqual(t, "records", f.records(), []string{"7002 ad model kept none buy", "7001 ad model kept none buy again"})
 }
@@ -881,7 +848,6 @@ func TestPurgeChat(t *testing.T) {
 	for _, chat := range []int64{group, otherGroup} {
 		f.say(chat, newcomer, "buy")
 		f.settle()
-		f.exempt(chat, newcomer)
 	}
 	if err := f.ads.PurgeChat(t.Context(), group, func() bool { return false }); !errors.Is(err, contract.ErrAborted) {
 		t.Errorf("PurgeChat of a chat that is back = %v, want ErrAborted", err)
@@ -889,50 +855,35 @@ func TestPurgeChat(t *testing.T) {
 	if n := len(f.records()); n != 2 {
 		t.Errorf("%d records after an aborted purge, want 2", n)
 	}
-	speak := func(text string) {
-		f.say(group, newcomer, text)
-		f.say(otherGroup, newcomer, text)
-		f.settle()
-	}
-	speak("aborted")
 	if err := f.ads.PurgeChat(t.Context(), group, func() bool { return true }); err != nil {
 		t.Fatal(err)
 	}
-	rest := []string{fmt.Sprint(otherGroup, " ", newcomer)}
-	requireEqual(t, "exempt", f.rows(exemptRows), rest)
-	requireEqual(t, "records", f.rows(`SELECT chat_id || ' ' || user_id FROM ad_records`), rest)
-	speak("purged")
-	texts := f.classifier.texts()
-	slices.Sort(texts)
-	requireEqual(t, "checked", texts, []string{"buy", "buy", "purged"})
+	requireEqual(t, "records", f.rows(`SELECT chat_id || ' ' || user_id FROM ad_records`), []string{fmt.Sprint(otherGroup, " ", newcomer)})
 }
 
 func TestDeletionInBatches(t *testing.T) {
 	const rows = 2*batchRows + 1
-	const remaining = `SELECT (SELECT COUNT(*) FROM ad_exempt) || ' ' || COUNT(*) || ' ' || COUNT(NULLIF(handled_by, 0)) FROM ad_records`
+	const remaining = `SELECT COUNT(*) || ' ' || COUNT(NULLIF(handled_by, 0)) FROM ad_records`
 	for name, test := range map[string]struct {
 		run     func(*fixture) error
 		wantErr error
 		want    string
 	}{
-		"user":    {func(f *fixture) error { return f.ads.DeleteUser(f.t.Context(), newcomer) }, nil, fmt.Sprint(rows-1, " 0 0")},
-		"handler": {func(f *fixture) error { return f.ads.DeleteUser(f.t.Context(), handlerID) }, nil, fmt.Sprint(rows-1, " ", rows, " 0")},
+		"user":    {func(f *fixture) error { return f.ads.DeleteUser(f.t.Context(), newcomer) }, nil, "0 0"},
+		"handler": {func(f *fixture) error { return f.ads.DeleteUser(f.t.Context(), handlerID) }, nil, fmt.Sprint(rows, " 0")},
 		"chat": {func(f *fixture) error {
 			return f.ads.PurgeChat(f.t.Context(), group, func() bool { return true })
-		}, nil, "0 0 0"},
+		}, nil, "0 0"},
 		"chat that is back halfway": {func(f *fixture) error {
 			return f.ads.PurgeChat(f.t.Context(), group, func() bool {
-				return f.rows(`SELECT CAST(COUNT(*) AS TEXT) FROM ad_exempt`)[0] == fmt.Sprint(rows)
+				return f.rows(`SELECT CAST(COUNT(*) AS TEXT) FROM ad_records`)[0] == fmt.Sprint(rows)
 			})
-		}, contract.ErrAborted, fmt.Sprint(rows-batchRows, " ", rows, " ", rows)},
+		}, contract.ErrAborted, fmt.Sprint(rows-batchRows, " ", rows-batchRows)},
 	} {
 		t.Run(name, func(t *testing.T) {
 			f := newFixture(t)
 			if err := f.db.WriteWait(t.Context(), func(tx *sql.Tx) error {
 				for i := range rows {
-					if err := saveExemption(keyOf(group, newcomer+int64(i)))(tx); err != nil {
-						return err
-					}
 					if err := insertRecord(insertFor(group, i, start), func() bool { return true })(tx); err != nil {
 						return err
 					}
@@ -990,11 +941,12 @@ func TestMemberModel(t *testing.T) {
 		t.Run(fmt.Sprint(seed), func(t *testing.T) {
 			random := rand.New(rand.NewPCG(seed, 1))
 			f := newFixture(t)
-			// Every message is checked while the feature is on, unless its sender is exempt. A profile is looked up for an ad
-			// and, once a day, for another message. Whoever joins or leaves starts over.
+			// Every message is checked while the feature is on, unless its sender is on the whitelist. A profile is looked up
+			// for an ad and, once a day, for another message. Whoever joins or leaves starts over, but stays on the
+			// whitelist.
 			type person struct {
-				present, exempt bool
-				lookedAt        time.Time
+				present, allowed bool
+				lookedAt         time.Time
 			}
 			model := map[int64]*person{newcomer: {}, newcomer + 1: {}, newcomer + 2: {present: true}}
 			enabled := true
@@ -1010,17 +962,20 @@ func TestMemberModel(t *testing.T) {
 					} else {
 						f.join(group, id)
 					}
-					*p = person{present: !p.present}
+					*p = person{present: !p.present, allowed: p.allowed}
 				case 2:
 					f.change(group, member(id), restricted(id, true))
 				case 3:
 					enabled = !enabled
 					f.configure(group, fmt.Sprintf(`{"enabled":%t}`, enabled))
 				case 4:
-					f.exempt(group, id)
-					p.exempt = true
-				case 5:
 					f.clock.advance(7 * time.Hour)
+				case 5:
+					if p.allowed = !p.allowed; p.allowed {
+						f.moderation.allow(group, id)
+					} else {
+						f.moderation.disallow(group, id)
+					}
 				default:
 					isAd := random.IntN(2) == 0
 					if isAd {
@@ -1031,7 +986,7 @@ func TestMemberModel(t *testing.T) {
 					} else {
 						f.say(group, id, text)
 					}
-					if enabled && !p.exempt {
+					if enabled && !p.allowed {
 						want = append(want, text)
 						now := f.clock.Now()
 						if isDue := now.Sub(p.lookedAt) >= 24*time.Hour; isAd || isDue {
@@ -1048,13 +1003,6 @@ func TestMemberModel(t *testing.T) {
 			if f.telegram.looked != lookups {
 				t.Errorf("%d lookups, want %d", f.telegram.looked, lookups)
 			}
-			var rows []string
-			for id := newcomer; id < newcomer+3; id++ {
-				if model[id].exempt {
-					rows = append(rows, fmt.Sprint(group, " ", id))
-				}
-			}
-			requireEqual(t, "exempt", f.rows(exemptRows), rows)
 		})
 	}
 }

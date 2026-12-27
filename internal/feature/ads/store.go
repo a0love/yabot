@@ -29,6 +29,9 @@ var channelSQL string
 //go:embed content.sql
 var contentSQL string
 
+//go:embed drop_exempt.sql
+var dropExemptSQL string
+
 func Migrations() []store.Migration {
 	return []store.Migration{
 		{Component: feature, Version: 1, SQL: schemaSQL},
@@ -37,6 +40,7 @@ func Migrations() []store.Migration {
 		{Component: feature, Version: 4, SQL: versionsSQL},
 		{Component: feature, Version: 5, SQL: channelSQL},
 		{Component: feature, Version: 6, SQL: contentSQL},
+		{Component: feature, Version: 7, SQL: dropExemptSQL},
 	}
 }
 

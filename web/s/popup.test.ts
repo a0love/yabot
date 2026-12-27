@@ -19,7 +19,8 @@ it("fits every confirmation title and message for the longest group title", () =
     for (const confirmation of [text.copyConfirmTitle, text.banTitle]) {
       expect(fitPopupTitle(confirmation, "x".repeat(255)).length).toBeLessThanOrEqual(64);
     }
-    for (const message of [text.copyConfirmMessage, text.banMessage]) {
+    expect(text.notAnAdTitle.length).toBeLessThanOrEqual(64);
+    for (const message of [text.copyConfirmMessage, text.banMessage, text.notAnAdMessage, text.notAnAdUnbanMessage]) {
       expect(message.length).toBeLessThanOrEqual(256);
     }
   }

@@ -147,9 +147,11 @@ export function installDevTelegram() {
       onClick: backClicks.add,
       offClick: backClicks.remove,
     },
-    showPopup(params: { title?: string; message: string }, callback: (id: string) => void) {
+    // Asks about one button after the other, since a browser dialog has no more than OK and Cancel.
+    showPopup(params: { title?: string; message: string; buttons: { id: string; text: string }[] }, callback: (id: string) => void) {
       const prompt = params.title ? `${params.title}\n\n${params.message}` : params.message;
-      callback(confirm(prompt) ? "confirm" : "cancel");
+      const pressed = params.buttons.find(({ id, text }) => id !== "cancel" && confirm(`${prompt}\n\n[${text}]`));
+      callback(pressed?.id ?? "cancel");
     },
     enableClosingConfirmation() {},
     disableClosingConfirmation() {},

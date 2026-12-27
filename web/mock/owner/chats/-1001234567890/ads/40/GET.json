@@ -34,7 +34,8 @@
         "status": "member",
         "bio": "更多内容见频道"
       },
-      "blacklisted": false
+      "blacklisted": false,
+      "allowlisted": false
     }
   }
 ]
