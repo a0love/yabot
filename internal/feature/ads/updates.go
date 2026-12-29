@@ -32,7 +32,7 @@ func isPresent(m *models.ChatMember) bool {
 type content string
 
 const (
-	plainText    content = "text" // Or a caption.
+	plainText    content = "text" // Whatever else a message can say.
 	stickerTitle content = "sticker"
 	contactName  content = "contact"
 )
@@ -46,33 +46,29 @@ type message struct {
 	name, username string
 	content        content
 	text           string // For a sticker, the name of its set until the title is looked up.
+	more           string // For a sticker, what else the message says.
 }
 
 func messageOf(m *models.Message) message {
-	content, text := contentOf(m)
+	content, text, more := contentOf(m)
 	return message{
 		chatID: m.Chat.ID, userID: m.From.ID, id: m.ID, sentAt: time.Unix(int64(m.Date), 0), editedAt: int64(m.EditDate),
-		name: strings.TrimSpace(m.From.FirstName + " " + m.From.LastName), username: m.From.Username, content: content, text: text,
+		name: strings.TrimSpace(m.From.FirstName + " " + m.From.LastName), username: m.From.Username, content: content, text: text, more: more,
 	}
 }
 
 // contentOf leaves out the phone number of a contact, which may be anyone's.
-func contentOf(m *models.Message) (content, string) {
-	switch {
-	case m.Sticker != nil:
-		return stickerTitle, m.Sticker.SetName
-	case m.Contact != nil:
-		return contactName, strings.TrimSpace(m.Contact.FirstName + " " + m.Contact.LastName)
-	default:
-		return plainText, textOf(m)
+func contentOf(m *models.Message) (kind content, text, more string) {
+	text = textOf(m)
+	if m.Sticker != nil && m.Sticker.SetName != "" {
+		return stickerTitle, m.Sticker.SetName, text
 	}
-}
-
-func textOf(m *models.Message) string {
-	if m.Text != "" {
-		return m.Text
+	if m.Contact != nil {
+		if name := strings.TrimSpace(m.Contact.FirstName + " " + m.Contact.LastName); name != "" {
+			return contactName, strings.TrimSpace(name + "\n" + text), ""
+		}
 	}
-	return m.Caption
+	return plainText, text, ""
 }
 
 func messageIn(u *models.Update) *models.Message {
@@ -84,7 +80,7 @@ func isCheckable(m *models.Message) bool {
 	if m == nil || !isGroup(m.Chat.Type) || m.From == nil || m.From.IsBot || m.SenderChat != nil {
 		return false
 	}
-	_, text := contentOf(m)
+	_, text, _ := contentOf(m)
 	return text != ""
 }
 

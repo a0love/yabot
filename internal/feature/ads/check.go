@@ -119,7 +119,7 @@ func (a *Ads) check(j job, cfg adSettings) {
 	ctx, cancel := context.WithTimeout(a.ctx, checkTimeout)
 	defer cancel()
 	if j.content == stickerTitle {
-		if j.text = a.titleOf(ctx, j.text, j.userID); j.text == "" {
+		if j.text = strings.TrimSpace(a.titleOf(ctx, j.text, j.userID) + "\n" + j.more); j.text == "" {
 			return
 		}
 	}
@@ -260,7 +260,7 @@ func (a *Ads) profile(ctx context.Context, info *models.ChatFullInfo) (bio, chan
 		if isPartial = found == nil; !isPartial {
 			lines = append(lines, found.Description)
 			if found.PinnedMessage != nil {
-				lines = append(lines, truncate(textOf(found.PinnedMessage), maxPinnedRunes))
+				lines = append(lines, truncate(bodyOf(found.PinnedMessage), maxPinnedRunes))
 			}
 		}
 		for i, line := range lines {

@@ -133,7 +133,8 @@ func New(d Deps) (*Ads, error) {
 		Name: messageRoute, Kinds: dispatch.KindMessage.Mask() | dispatch.KindEditedMessage.Mask(),
 		Match: func(u *models.Update) bool {
 			m := messageIn(u)
-			return isCheckable(m) && a.settings.Get(m.Chat.ID).Enabled
+			// The setting comes first, since taking the text out of a message costs more.
+			return m != nil && a.settings.Get(m.Chat.ID).Enabled && isCheckable(m)
 		},
 		Key: func(u *models.Update) dispatch.Key {
 			m := messageIn(u)
