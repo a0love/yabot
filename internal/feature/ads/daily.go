@@ -91,7 +91,9 @@ func (a *Ads) lookAtProfile(ctx context.Context, j job, cfg adSettings, m classi
 	isPartial := false
 	if outcome == suspicious {
 		outcome = "error"
-		if judged, result, isPartial, ok = a.review(ctx, j, m, true, info); ok {
+		var err error
+		if judged, result, isPartial, err = a.review(ctx, j, m, true, info); err == nil {
+			ok = true
 			outcome = string(kindOf(result, cfg))
 		}
 	}

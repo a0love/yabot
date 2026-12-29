@@ -147,8 +147,8 @@ func TestVerdicts(t *testing.T) {
 		"unsure becomes normal":     {text: "maybe", review: classifier.No, reviewed: true, reports: []string{"ad_review true"}},
 		"unsure stays unsure":       {text: "maybe", review: classifier.Unsure, want: []string{"unsure review"}, reviewed: true, reports: []string{"ad_review true"}},
 		"review is turned off":      {text: "maybe", configure: `{"review":false}`, want: []string{"unsure model"}},
-		"review fails":              {text: "maybe", reviewErr: errors.New("status 502"), want: []string{"unsure model"}, reviewed: true, reports: []string{"ad_review false"}},
-		"review takes too long":     {text: "maybe", reviewErr: fmt.Errorf("review: %w", context.DeadlineExceeded), want: []string{"unsure model"}, reviewed: true, reports: []string{"ad_review false"}},
+		"review fails":              {text: "maybe", reviewErr: errors.New("status 502"), reviewed: true, reports: []string{"ad_review false"}},
+		"review takes too long":     {text: "maybe", reviewErr: fmt.Errorf("review: %w", context.DeadlineExceeded), reviewed: true, reports: []string{"ad_review false"}},
 		"no AI service":             {text: "maybe", reviewErr: classifier.ErrReviewDisabled, want: []string{"unsure model"}, reviewed: true},
 		"adult when review fails":   {text: "maybe nsfw", configure: `{"on_adult":"record"}`, reviewErr: errors.New("status 502"), want: []string{"adult model"}, reviewed: true, reports: []string{"ad_review false"}},
 		"classifier does not work":  {text: "broken"},
@@ -540,11 +540,11 @@ func TestStopCancelsChecksAndKeepsFindings(t *testing.T) {
 			t.Errorf("%d canceled %s, want 1", n, step)
 		}
 	}
+	requireEqual(t, "records", f.records(), nil)
 	// A verdict that arrived just before the stop is still recorded.
-	requireEqual(t, "records", f.records(), []string{"7002 unsure model kept none maybe"})
 	chat, _ := f.chats.State(group)
 	f.ads.record(job{message: message{chatID: group, userID: newcomer}, epoch: chat.MemberEpoch, mark: f.gate.Mark()}, insertFor(group, 1, start))
-	requireEqual(t, "records", f.records(), []string{"7002 unsure model kept none maybe", "7001 ad model kept none buy"})
+	requireEqual(t, "records", f.records(), []string{"7001 ad model kept none buy"})
 }
 
 func TestGivingUpTheWaitIsNoFailureOfTheService(t *testing.T) {
@@ -576,7 +576,7 @@ func TestSendersAreJudgedWithTheirMessages(t *testing.T) {
 		"name, no review": {text: "hello", firstName: "maybe Mika", configure: `{"review":false}`,
 			checked: []string{"hello|maybe Mika|"}, want: []string{"unsure name model kept maybe not|"}, lookups: 1},
 		"name, review fails": {text: "hello", firstName: "maybe Mika", reviewErr: errors.New("status 502"),
-			checked: []string{"hello|maybe Mika|"}, reviewed: []string{"hello|maybe Mika|"}, want: []string{"unsure name model kept maybe not|"}, lookups: 1},
+			checked: []string{"hello|maybe Mika|"}, reviewed: []string{"hello|maybe Mika|"}},
 		"name of someone with a channel": {text: "hello", firstName: "maybe Mika", channel: pinned, review: classifier.Yes, part: classifier.Name,
 			checked: []string{"hello|maybe Mika|"}, reviewed: []string{"hello|maybe Mika|"}, want: []string{"ad name review deleted maybe not|"}, lookups: 1},
 		"bio that nobody is sent to":            {text: "hello", review: classifier.No, checked: []string{"hello|Mika|"}, reviewed: []string{"hello|Mika|maybe not"}, lookups: 1},
@@ -588,7 +588,7 @@ func TestSendersAreJudgedWithTheirMessages(t *testing.T) {
 		"bio, no review": {text: "see my bio", channel: pinned, configure: `{"review":false}`,
 			checked: []string{"see my bio|Mika|", "see my bio|Mika|maybe not"}, want: []string{"unsure bio model kept maybe not|"}, lookups: 1},
 		"bio, review fails": {text: "see my bio", channel: open(""), reviewErr: errors.New("status 502"), reviewed: []string{"see my bio|Mika|maybe not|Shop"},
-			checked: []string{"see my bio|Mika|", "see my bio|Mika|maybe not"}, want: []string{"unsure bio model kept maybe not|"}, lookups: 2},
+			checked: []string{"see my bio|Mika|"}, lookups: 2},
 		"bio that cannot be checked": {text: "maybe see my bio", bio: "broken", configure: `{"review":false}`,
 			checked: []string{"maybe see my bio|Mika|", "maybe see my bio|Mika|broken"}, want: []string{"unsure text model kept broken|"}, lookups: 1},
 		"channel": {text: "see my bio", channel: pinned, review: classifier.Yes, part: classifier.Channel, checked: []string{"see my bio|Mika|"},

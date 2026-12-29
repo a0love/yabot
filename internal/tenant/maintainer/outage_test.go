@@ -160,7 +160,7 @@ func TestAdBlockingAlerts(t *testing.T) {
 			"YaBot: the ad classifier service has recovered.",
 		},
 		maintainer.AdReview: {
-			"YaBot: AI reviews for ad blocking are failing repeatedly (3 failed reviews in 1m0s). Until they recover, unsure messages are only recorded, and applicants with a suspicious name or bio are approved.",
+			"YaBot: AI reviews for ad blocking are failing repeatedly (3 failed reviews in 1m0s). Until they recover, unsure messages are let through without a record, and applicants with a suspicious name or bio are approved.",
 			"YaBot: AI reviews for ad blocking have recovered.",
 		},
 	} {

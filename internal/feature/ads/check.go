@@ -131,7 +131,7 @@ func (a *Ads) check(j job, cfg adSettings) {
 	info := sync.OnceValue(func() *models.ChatFullInfo {
 		return peerlist.LookupChat(ctx, a.deps.Sender, sender.Background, j.userID)
 	})
-	by, canLook := byModel, cfg.Review
+	by, canLook, isUnreviewed := byModel, cfg.Review, false
 	if kindOf(result, cfg) != normal || result.Profile {
 		// A message does not tell whether its sender is an administrator.
 		member, err := a.deps.Members.Member(ctx, j.userID, j.chatID)
@@ -144,8 +144,8 @@ func (a *Ads) check(j job, cfg adSettings) {
 			return
 		}
 		if cfg.Review && result.Ad != classifier.Yes && (result.Ad == classifier.Unsure || result.Profile) {
-			judged, reviewed, isPartial, ok := a.review(ctx, j, m, result.Profile, info)
-			if ok {
+			judged, reviewed, isPartial, err := a.review(ctx, j, m, result.Profile, info)
+			if err == nil {
 				m, result, by = judged, reviewed, byReview
 			}
 			hasProfile := m.Bio != "" || m.Channel != ""
@@ -154,9 +154,10 @@ func (a *Ads) check(j job, cfg adSettings) {
 			}
 			// After a failed review, the same requests would only fail again. That includes a review with the profile that the
 			// AI had asked for.
-			canLook = ok && !hasProfile && !result.Profile
+			canLook = err == nil && !hasProfile && !result.Profile
+			isUnreviewed = err != nil && !errors.Is(err, classifier.ErrReviewDisabled) && !errors.Is(err, classifier.ErrStale)
 		}
-		if by == byModel && result.Ad != classifier.Yes && result.Profile {
+		if by == byModel && !isUnreviewed && result.Ad != classifier.Yes && result.Profile {
 			if m.Bio = bioOf(info()); m.Bio != "" {
 				if withBio, ok := a.ask(ctx, m); ok {
 					result = withBio
@@ -171,7 +172,8 @@ func (a *Ads) check(j job, cfg adSettings) {
 	}
 	found := kindOf(result, cfg)
 	a.countOutcome("check", string(found))
-	if found == normal {
+	// Most unsure messages are harmless, so an outage of the AI must not leave them all to the owner.
+	if found == normal || found == unsure && isUnreviewed {
 		return
 	}
 	r := record{message: j.message, channel: m.Channel, kind: found, part: classifier.Text, source: by, handled: a.act(j, found)}
@@ -189,24 +191,24 @@ func (a *Ads) check(j job, cfg adSettings) {
 // ordinary members fill with links too. needsProfile is what the local model says; the AI can still notice that the text
 // sends its readers there. isPartial is that of the profile.
 func (a *Ads) review(ctx context.Context, j job, m classifier.Message, needsProfile bool, info func() *models.ChatFullInfo) (
-	judged classifier.Message, result classifier.Result, isPartial, ok bool) {
+	judged classifier.Message, result classifier.Result, isPartial bool, err error) {
 	if needsProfile {
 		m.Bio, m.Channel, isPartial = a.profile(ctx, info())
 	}
-	result, ok = a.askAI(ctx, j, m)
-	if !ok || needsProfile || !result.Profile || result.Ad == classifier.Yes {
-		return m, result, isPartial, ok
+	result, err = a.askAI(ctx, j, m)
+	if err != nil || needsProfile || !result.Profile || result.Ad == classifier.Yes {
+		return m, result, isPartial, err
 	}
 	full := m
 	if full.Bio, full.Channel, isPartial = a.profile(ctx, info()); full.Bio != "" || full.Channel != "" {
-		if withProfile, ok := a.askAI(ctx, j, full); ok {
-			return full, withProfile, isPartial, true
+		if withProfile, err := a.askAI(ctx, j, full); err == nil {
+			return full, withProfile, isPartial, nil
 		}
 	}
-	return m, result, isPartial, true
+	return m, result, isPartial, nil
 }
 
-func (a *Ads) askAI(ctx context.Context, j job, m classifier.Message) (classifier.Result, bool) {
+func (a *Ads) askAI(ctx context.Context, j job, m classifier.Message) (classifier.Result, error) {
 	result, err := a.deps.Classifier.Review(ctx, m, func() bool {
 		// The sender may have deleted their data or been put on the whitelist, or the owner may have turned reviews off,
 		// during the wait.
@@ -215,11 +217,11 @@ func (a *Ads) askAI(ctx context.Context, j job, m classifier.Message) (classifie
 	})
 	if err != nil {
 		a.failed(ctx, "review", err)
-		return classifier.Result{}, false
+		return classifier.Result{}, err
 	}
 	a.deps.ServiceResult("ad_review", true)
 	a.countOutcome("review", string(result.Ad))
-	return result, true
+	return result, nil
 }
 
 func (a *Ads) ask(ctx context.Context, m classifier.Message) (classifier.Result, bool) {

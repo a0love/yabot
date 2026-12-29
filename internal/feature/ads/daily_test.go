@@ -354,7 +354,7 @@ func TestEarlierRecordsOfAProfile(t *testing.T) {
 func TestOnlyWhatTheAIFoundInTheProfileCountsAsRepeated(t *testing.T) {
 	f := newFixture(t)
 	f.telegram.bio, f.classifier.review = "maybe money", classifier.Yes
-	f.classifier.reviewErr = errors.New("status 502")
+	f.classifier.reviewErr = classifier.ErrReviewDisabled
 	f.say(group, newcomer, "see my bio")
 	f.say(group, newcomer, "buy this")
 	f.settle()
